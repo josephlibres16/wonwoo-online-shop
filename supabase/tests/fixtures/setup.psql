@@ -1,0 +1,199 @@
+-- Shared test helpers, included by each test file with \ir fixtures/setup.psql.
+-- Everything is created in pg_temp, so nothing outlives the test session.
+-- Fixture names carry a random suffix (:'run') so committed fixtures (04_concurrency) never collide.
+
+create extension if not exists pgtap with schema extensions;
+set search_path = public, extensions;
+
+select substr(md5(random()::text), 1, 8) as run \gset
+
+-- Users -------------------------------------------------------------------------------------
+create function pg_temp.new_user(p_label text, p_role public.user_role default 'customer')
+returns uuid
+language plpgsql
+as $$
+declare
+  v_id uuid := gen_random_uuid();
+begin
+  insert into auth.users (id, email, aud, role, raw_user_meta_data)
+  values (v_id, p_label || '-' || substr(v_id::text, 1, 8) || '@test.local', 'authenticated', 'authenticated',
+          jsonb_build_object('full_name', p_label));
+  if p_role <> 'customer' then
+    update public.profiles set role = p_role where id = v_id;
+  end if;
+  return v_id;
+end;
+$$;
+
+-- Act as a browser role. Call `reset role` (or pg_temp.as_admin()) to go back.
+create function pg_temp.as_user(p_id uuid)
+returns void
+language plpgsql
+as $$
+begin
+  perform set_config('request.jwt.claims',
+                     json_build_object('sub', p_id, 'role', 'authenticated')::text, true);
+  perform set_config('role', 'authenticated', true);
+end;
+$$;
+
+create function pg_temp.as_anon()
+returns void
+language plpgsql
+as $$
+begin
+  perform set_config('request.jwt.claims', '{"role":"anon"}', true);
+  perform set_config('role', 'anon', true);
+end;
+$$;
+
+-- Catalog fixture -------------------------------------------------------------------------------
+-- Creates, with suffix p_run:
+--   ONHAND-<run>  on-hand,  ₱1,000.00, stock 5
+--   LAST-<run>    on-hand,  ₱500.00,   stock 1 (the last unit)
+--   PRE-<run>     pre-order ₱800.00, no cap, limit 3 per customer, POB with 2 slots
+--   DRAFT-<run>   draft product (not public)
+--   HIDDEN batch-less, inactive artist / category for RLS checks
+-- plus a courier (₱100) and a bank account, and fixed settings.
+create function pg_temp.make_catalog(p_run text)
+returns void
+language plpgsql
+as $$
+declare
+  v_artist uuid;
+  v_artist_off uuid;
+  v_cat uuid;
+  v_batch uuid;
+  v_p uuid;
+begin
+  insert into public.artists (name, slug) values ('Artist ' || p_run, 'artist-' || p_run) returning id into v_artist;
+  insert into public.artists (name, slug, is_active) values ('Off ' || p_run, 'off-' || p_run, false) returning id into v_artist_off;
+  insert into public.categories (name, slug) values ('Cat ' || p_run, 'cat-' || p_run) returning id into v_cat;
+  insert into public.preorder_batches (name, cutoff_at, status)
+  values ('Batch ' || p_run, now() + interval '7 days', 'open') returning id into v_batch;
+
+  insert into public.products (artist_id, category_id, name, slug, type, status)
+  values (v_artist, v_cat, 'On-hand ' || p_run, 'onhand-' || p_run, 'onhand', 'published') returning id into v_p;
+  insert into public.product_variants (product_id, name, sku, price_centavos) values (v_p, 'Std', 'ONHAND-' || p_run, 100000);
+
+  insert into public.products (artist_id, category_id, name, slug, type, status)
+  values (v_artist, v_cat, 'Last ' || p_run, 'last-' || p_run, 'onhand', 'published') returning id into v_p;
+  insert into public.product_variants (product_id, name, sku, price_centavos) values (v_p, 'Std', 'LAST-' || p_run, 50000);
+
+  insert into public.products (artist_id, category_id, name, slug, type, batch_id, per_customer_limit, status)
+  values (v_artist, v_cat, 'Pre ' || p_run, 'pre-' || p_run, 'preorder', v_batch, 3, 'published') returning id into v_p;
+  insert into public.product_variants (product_id, name, sku, price_centavos) values (v_p, 'Std', 'PRE-' || p_run, 80000);
+  insert into public.pob_offers (product_id, description, total_slots) values (v_p, 'POB', 2);
+
+  insert into public.products (artist_id, category_id, name, slug, type, status)
+  values (v_artist, v_cat, 'Draft ' || p_run, 'draft-' || p_run, 'onhand', 'draft') returning id into v_p;
+  insert into public.product_variants (product_id, name, sku, price_centavos) values (v_p, 'Std', 'DRAFT-' || p_run, 100000);
+
+  update public.variant_stock vs set stock_total = s.total
+    from (values ('ONHAND-' || p_run, 5), ('LAST-' || p_run, 1), ('PRE-' || p_run, null::integer),
+                 ('DRAFT-' || p_run, 5)) as s (sku, total)
+    join public.product_variants v on v.sku = s.sku
+   where vs.variant_id = v.id;
+
+  insert into public.couriers (name, fee_centavos) values ('Courier ' || p_run, 10000);
+  insert into public.bank_accounts (bank_name, account_name, account_number) values ('Bank ' || p_run, 'Test', '000');
+
+  insert into public.settings (key, value, is_public) values
+    ('payment_deadline_hours', '24', true), ('packaging_fee_centavos', '2000', true),
+    ('late_upload_days', '7', true), ('store_closed', 'false', true), ('reminder_hours_before', '12', false)
+  on conflict (key) do update set value = excluded.value;
+end;
+$$;
+
+create function pg_temp.variant(p_sku text)
+returns uuid language sql stable as $$ select id from public.product_variants where sku = p_sku $$;
+
+create function pg_temp.courier(p_run text)
+returns uuid language sql stable as $$ select id from public.couriers where name = 'Courier ' || p_run $$;
+
+create function pg_temp.bank(p_run text)
+returns uuid language sql stable as $$ select id from public.bank_accounts where bank_name = 'Bank ' || p_run $$;
+
+create function pg_temp.add_to_cart(p_user uuid, p_sku text, p_qty integer)
+returns void
+language sql
+as $$
+  insert into public.cart_items (user_id, variant_id, qty) values (p_user, pg_temp.variant(p_sku), p_qty)
+  on conflict (user_id, variant_id) do update set qty = excluded.qty;
+$$;
+
+create function pg_temp.address()
+returns jsonb language sql immutable as $$
+  select '{"recipient_name":"Test","mobile":"09170000000","region_code":"1300000000","region_name":"NCR",
+           "city_code":"1380600000","city_name":"Makati","barangay_code":"1380600001","barangay_name":"Bel-Air",
+           "street_line":"1 Test St"}'::jsonb
+$$;
+
+create function pg_temp.place(p_user uuid, p_run text, p_key text default null)
+returns jsonb
+language sql
+as $$
+  select public.place_order(p_user, coalesce(p_key, gen_random_uuid()::text), pg_temp.address(), pg_temp.courier(p_run), null)
+$$;
+
+-- Upload a fake receipt for an order; returns the payment id.
+create function pg_temp.pay(p_user uuid, p_order uuid, p_amount integer, p_ref text, p_run text,
+                            p_sha text default null, p_phash bigint default null)
+returns uuid
+language sql
+as $$
+  select (public.submit_payment(
+    p_user, p_order, p_amount, p_ref, current_date, pg_temp.bank(p_run),
+    p_order::text || '/' || gen_random_uuid()::text || '.png', 'image/png', 1000,
+    coalesce(p_sha, encode(extensions.digest(gen_random_uuid()::text, 'sha256'), 'hex')), p_phash
+  ) ->> 'payment_id')::uuid
+$$;
+
+-- Runs p_sql and returns the error code the functions put in HINT (or 'OK'). The failed statement
+-- is rolled back (sub-transaction), exactly as the API would see it.
+create function pg_temp.error_code(p_sql text)
+returns text
+language plpgsql
+as $$
+declare
+  v_hint text;
+  v_state text;
+begin
+  execute p_sql;
+  return 'OK';
+exception when others then
+  get stacked diagnostics v_hint = pg_exception_hint, v_state = returned_sqlstate;
+  return coalesce(nullif(v_hint, ''), v_state);
+end;
+$$;
+
+-- Invariants (architecture §6) as counts of violating rows: 0 = holds.
+create function pg_temp.inv1_violations()
+returns bigint language sql stable as $$
+  select count(*) from public.variant_stock vs
+   where vs.stock_reserved <> coalesce((
+     select sum(h.qty) from public.stock_holds h
+      where h.variant_id = vs.variant_id and h.status in ('held', 'committed')), 0)
+$$;
+
+create function pg_temp.inv2_violations()
+returns bigint language sql stable as $$
+  select count(*) from public.pob_offers po
+   where po.claimed_slots <> coalesce((
+     select sum(c.qty) from public.pob_claims c where c.pob_offer_id = po.id and c.status = 'held'), 0)
+$$;
+
+create function pg_temp.inv5_violations()
+returns bigint language sql stable as $$
+  select count(*) from public.orders o
+   where o.paid_centavos <> coalesce((
+     select sum(p.approved_amount_centavos) from public.payments p
+      where p.order_id = o.id and p.status = 'approved'), 0)
+$$;
+
+create function pg_temp.inv6_violations()
+returns bigint language sql stable as $$
+  select count(*) from public.orders o
+   where o.status in ('processing', 'arrived_ph', 'packed', 'shipped', 'delivered')
+     and o.paid_centavos < o.total_centavos
+$$;
