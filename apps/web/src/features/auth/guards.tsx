@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { Link, Navigate, Outlet, useLocation } from 'react-router-dom';
+import { Button } from '../../components/ui';
 import { useAuth } from './context';
 import { Notice, Screen } from './ui';
 
@@ -32,18 +33,10 @@ export function RequireAuth({ children }: { children?: ReactNode }) {
       <Screen>
         <Notice tone="error">We could not load your account.</Notice>
         <div className="mt-4 flex justify-center gap-3">
-          <button
-            className="rounded-lg bg-primary px-4 py-2 font-semibold text-white"
-            onClick={reloadProfile}
-          >
-            Try again
-          </button>
-          <button
-            className="rounded-lg border border-neutral-300 px-4 py-2 font-semibold"
-            onClick={() => void signOut()}
-          >
+          <Button onClick={reloadProfile}>Try again</Button>
+          <Button variant="secondary" onClick={() => void signOut()}>
             Sign out
-          </button>
+          </Button>
         </div>
       </Screen>
     );

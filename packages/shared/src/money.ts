@@ -4,11 +4,12 @@ import { z } from 'zod';
 export const centavosSchema = z.number().int().nonnegative();
 export type Centavos = z.infer<typeof centavosSchema>;
 
-/** Format centavos for display only, e.g. 129900 -> "₱1,299.00". */
+/** Format centavos for display only: 129900 -> "₱1,299", 129950 -> "₱1,299.50" (as in the mockups). */
 export function formatPeso(centavos: Centavos): string {
   const whole = Math.trunc(centavos / 100);
-  const cents = String(centavos % 100).padStart(2, '0');
-  return `₱${whole.toLocaleString('en-PH')}.${cents}`;
+  const cents = centavos % 100;
+  const base = `₱${whole.toLocaleString('en-PH')}`;
+  return cents === 0 ? base : `${base}.${String(cents).padStart(2, '0')}`;
 }
 
 /** Parse a decimal peso string ("1299" or "1299.50") to centavos without floats. */

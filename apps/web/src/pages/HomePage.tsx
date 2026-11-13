@@ -1,12 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { formatPeso } from '@wonwoo/shared';
-import { useAuth } from '../features/auth/context';
 import { getHealth } from '../lib/api';
 
+// Placeholder inside the shared layout. The real home page (hero, cut-off countdown, artists,
+// best sellers) is built in phase 5.
 export function HomePage() {
   const [api, setApi] = useState<'checking' | 'ok' | 'down'>('checking');
-  const { status, profile } = useAuth();
 
   useEffect(() => {
     getHealth()
@@ -15,25 +14,12 @@ export function HomePage() {
   }, []);
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-3xl flex-col items-center justify-center gap-4 p-6 text-center">
+    <div className="mx-auto flex max-w-3xl flex-col items-center gap-4 py-16 text-center">
       <h1 className="text-4xl font-extrabold text-primary">Wonwoo Online Shop</h1>
       <p>K-pop merch, pre-orders and on-hand items. Coming soon.</p>
-      <nav className="flex gap-4 font-semibold text-primary">
-        {status === 'signedIn' ? (
-          <>
-            <Link to="/account">{profile?.full_name ?? 'My account'}</Link>
-            {profile && profile.role !== 'customer' && <Link to="/admin">Admin</Link>}
-          </>
-        ) : (
-          <>
-            <Link to="/login">Log in</Link>
-            <Link to="/signup">Sign up</Link>
-          </>
-        )}
-      </nav>
-      <p className="text-sm text-neutral-500">
+      <p className="text-sm text-muted">
         Sample price: {formatPeso(129900)} · API: {api}
       </p>
-    </main>
+    </div>
   );
 }

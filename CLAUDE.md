@@ -44,6 +44,7 @@ Run from the repo root (Node 22+; npm workspaces `@wonwoo/web`, `@wonwoo/api`, `
 - Local logins (seed, password `password123`): `owner@`, `staff@`, `customer@wonwoo.test`. Auth emails land in Mailpit at http://127.0.0.1:54324. First real owner: `docs/owner-bootstrap.md`.
 - Dev (API with tsx watch on :3001 + web on :5173, `/api` proxied): `npm run dev`
 - Start the API in Docker (builds the tsup bundle first): `npm run docker:up`
+- Design-system showcase (dev server only): http://localhost:5173/ui. Components live in `apps/web/src/components/ui`, the site shell in `components/layout`, tokens in `src/index.css`.
 - Health check: `GET http://localhost:3001/api/v1/health`
 - Build: `npm run build` · Typecheck: `npm run typecheck`
 - Lint: `npm run lint` · Format: `npm run format` (check only: `npm run format:check`)

@@ -1,4 +1,5 @@
-import { createBrowserRouter } from 'react-router-dom';
+import { createBrowserRouter, type RouteObject } from 'react-router-dom';
+import { SiteLayout } from '../components/layout/SiteLayout';
 import { RequireAuth, RequireRole } from '../features/auth/guards';
 import { AccountPage } from '../pages/AccountPage';
 import { AdminPage } from '../pages/AdminPage';
@@ -6,10 +7,13 @@ import { AuthCallbackPage } from '../pages/AuthCallbackPage';
 import { ForgotPasswordPage } from '../pages/ForgotPasswordPage';
 import { HomePage } from '../pages/HomePage';
 import { LoginPage } from '../pages/LoginPage';
+import { NotFoundPage } from '../pages/NotFoundPage';
 import { ResetPasswordPage } from '../pages/ResetPasswordPage';
 import { SignUpPage } from '../pages/SignUpPage';
+import { StyleGuidePage } from '../pages/StyleGuidePage';
 
-export const router = createBrowserRouter([
+// Customer pages share the site shell (top strip, header, category bar, footer).
+const shopRoutes: RouteObject[] = [
   { path: '/', element: <HomePage /> },
   { path: '/login', element: <LoginPage /> },
   { path: '/signup', element: <SignUpPage /> },
@@ -25,7 +29,15 @@ export const router = createBrowserRouter([
       </RequireAuth>
     ),
   },
-  // Staff and owners only. The API enforces the same rule on every /admin request.
+  // Component showcase, development builds only.
+  ...(import.meta.env.DEV ? [{ path: '/ui', element: <StyleGuidePage /> }] : []),
+  { path: '*', element: <NotFoundPage /> },
+];
+
+export const router = createBrowserRouter([
+  { element: <SiteLayout />, children: shopRoutes },
+  // Staff and owners only. The API enforces the same rule on every /admin request. Phase 8 gives
+  // the admin area its own dark sidebar layout, so it sits outside the customer shell.
   {
     path: '/admin/*',
     element: (
