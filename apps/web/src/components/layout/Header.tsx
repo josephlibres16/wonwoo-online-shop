@@ -1,7 +1,7 @@
-import { useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { useAuth } from '../../features/auth/context';
 import { Icon, type IconName } from '../ui';
+import { SearchBox } from './SearchBox';
 
 function HeaderAction({
   to,
@@ -40,15 +40,6 @@ export function Header({
   menuOpen: boolean;
 }) {
   const { status, profile } = useAuth();
-  const navigate = useNavigate();
-  const [query, setQuery] = useState('');
-
-  function onSearch(event: FormEvent) {
-    event.preventDefault();
-    const q = query.trim();
-    if (q) navigate(`/search?q=${encodeURIComponent(q)}`);
-  }
-
   const account =
     status === 'signedIn'
       ? { to: '/account', label: profile?.full_name?.split(' ')[0] ?? 'Account' }
@@ -73,26 +64,7 @@ export function Header({
           <span className="block text-[10px] font-semibold tracking-[0.3em]">ONLINE SHOP</span>
         </Link>
 
-        <form
-          role="search"
-          onSubmit={onSearch}
-          className="order-last flex w-full overflow-hidden rounded-xl border-2 border-white bg-white md:order-none md:flex-1"
-        >
-          <label htmlFor="site-search" className="sr-only">
-            Search the shop
-          </label>
-          <input
-            id="site-search"
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={'Search "SEVENTEEN", "lightstick", "photocard binder"…'}
-            className="min-w-0 flex-1 px-4 py-2.5 text-ink outline-none placeholder:text-muted"
-          />
-          <button type="submit" className="bg-ink px-5 font-bold hover:bg-black">
-            Search
-          </button>
-        </form>
+        <SearchBox />
 
         <nav aria-label="Account and cart" className="ml-auto flex items-center gap-5 md:ml-0">
           <HeaderAction to={account.to} icon="user" label={account.label} />

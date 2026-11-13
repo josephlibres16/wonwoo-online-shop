@@ -1,18 +1,54 @@
+import { useEffect, useState } from 'react';
+import type { Category } from '@wonwoo/shared';
+import { getCategories } from '../../lib/catalog';
+
 export interface NavCategory {
   label: string;
   to: string;
 }
 
-// Placeholder list until phase 5 loads categories from the database (feature-spec: categories are
-// editable, so the shop can add Concert MD, Plush & Figures and so on). The routes are defined in phase 5.
-export const defaultCategories: NavCategory[] = [
+// "Pre-orders" and "On-hand" filter by product type; the rest come from the `categories` table so the
+// shop can add Concert MD, Plush & Figures and so on without a code change.
+const typeLinks: NavCategory[] = [
   { label: 'Pre-orders', to: '/catalog?type=preorder' },
   { label: 'On-hand', to: '/catalog?type=onhand' },
-  { label: 'Albums', to: '/catalog?category=albums' },
-  { label: 'Lightsticks', to: '/catalog?category=lightsticks' },
-  { label: 'Photocards & POB', to: '/catalog?category=photocards-pob' },
-  { label: "Season's Greetings", to: '/catalog?category=seasons-greetings' },
 ];
+
+export function buildNav(categories: Pick<Category, 'name' | 'slug'>[]): NavCategory[] {
+  return [
+    ...typeLinks,
+    ...categories.map((c) => ({
+      label: c.name,
+      to: `/catalog?category=${encodeURIComponent(c.slug)}`,
+    })),
+  ];
+}
+
+/** The two type links only, shown while categories load or if the API is unreachable. */
+export const defaultCategories: NavCategory[] = typeLinks;
+
+let cached: Promise<NavCategory[]> | undefined;
+
+/** Category bar entries from the API, fetched once per page load. */
+export function useNavCategories(): NavCategory[] {
+  const [items, setItems] = useState<NavCategory[]>(defaultCategories);
+  useEffect(() => {
+    cached ??= getCategories().then(buildNav);
+    let live = true;
+    cached.then(
+      (list) => {
+        if (live) setItems(list);
+      },
+      () => {
+        cached = undefined; // try again on the next page load
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+  return items;
+}
 
 // Static info pages arrive with the CMS pages in phase 9; the links are stable already.
 export const quickLinks: NavCategory[] = [
@@ -20,3 +56,12 @@ export const quickLinks: NavCategory[] = [
   { label: 'How to pay', to: '/pages/how-to-pay' },
   { label: 'Help', to: '/pages/faqs' },
 ];
+
+/** A nav link counts as active when the page is its path and carries all of its query parameters. */
+export function isNavActive(to: string, pathname: string, search: string): boolean {
+  const [path, query = ''] = to.split('?');
+  if (path !== pathname) return false;
+  const want = new URLSearchParams(query);
+  const have = new URLSearchParams(search);
+  return [...want].every(([k, v]) => have.get(k) === v);
+}

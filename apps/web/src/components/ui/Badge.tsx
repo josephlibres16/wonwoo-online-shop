@@ -39,7 +39,8 @@ export function Badge({
 }
 
 /** Product badges (feature-spec: PRE-ORDER, ON-HAND, LIMITED, SOLD OUT, + POB, COUNTS TOWARD CHARTS). */
-export type ProductBadgeKind = 'preorder' | 'onhand' | 'limited' | 'soldout' | 'pob' | 'charts';
+export type ProductBadgeKind =
+  'preorder' | 'onhand' | 'limited' | 'soldout' | 'pob' | 'charts' | 'scheduled' | 'closed';
 
 const productBadges: Record<ProductBadgeKind, { tone: Tone; label: string }> = {
   preorder: { tone: 'pinkSolid', label: 'Pre-order' },
@@ -48,6 +49,8 @@ const productBadges: Record<ProductBadgeKind, { tone: Tone; label: string }> = {
   soldout: { tone: 'grey', label: 'Sold out' },
   pob: { tone: 'pink', label: '+ POB photocard' },
   charts: { tone: 'green', label: 'Counts toward charts' },
+  scheduled: { tone: 'dark', label: 'Opens soon' },
+  closed: { tone: 'grey', label: 'Closed' },
 };
 
 export function ProductBadge({ kind }: { kind: ProductBadgeKind }) {

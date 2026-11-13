@@ -7,7 +7,7 @@
 
 -- Units sold for a product (non-cancelled, non-refunded orders). Security definer because orders are
 -- hidden from visitors by RLS; it returns one number for one product, nothing else.
-create function public.product_units_sold(p_product_id uuid)
+create function private.product_units_sold(p_product_id uuid)
 returns integer
 language sql
 stable
@@ -20,8 +20,8 @@ as $$
    where oi.product_id = p_product_id
      and o.status not in ('cancelled', 'refunded');
 $$;
-revoke execute on function public.product_units_sold(uuid) from public;
-grant execute on function public.product_units_sold(uuid) to anon, authenticated, service_role;
+revoke execute on function private.product_units_sold(uuid) from public;
+grant execute on function private.product_units_sold(uuid) to anon, authenticated, service_role;
 
 create view public.catalog_products
 with (security_invoker = true)
@@ -60,7 +60,7 @@ select
     where i.product_id = p.id order by i.sort, i.created_at limit 1) as image_alt,
   o.total_slots as pob_total,
   o.claimed_slots as pob_claimed,
-  public.product_units_sold(p.id) as units_sold
+  private.product_units_sold(p.id) as units_sold
 from public.products p
 left join public.artists a on a.id = p.artist_id
 left join public.categories c on c.id = p.category_id

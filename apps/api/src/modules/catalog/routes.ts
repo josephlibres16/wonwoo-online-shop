@@ -15,7 +15,7 @@ import {
 import { userClient } from '../../db/userClient.js';
 import { HttpError } from '../../middleware/errorHandler.js';
 import { parseRequest } from '../../lib/parseRequest.js';
-import { CARD_COLUMNS, mediaUrl, productState, toCard, toTsQuery } from './mappers.js';
+import { CARD_COLUMNS, mediaUrl, toCard, toDetail, toTsQuery } from './mappers.js';
 
 export const catalogRouter = Router();
 
@@ -25,7 +25,9 @@ const publicCache: RequestHandler = (req, res, next) => {
   res.setHeader('Vary', 'Authorization');
   res.setHeader(
     'Cache-Control',
-    req.headers.authorization ? 'private, no-store' : 'public, s-maxage=30, stale-while-revalidate=300',
+    req.headers.authorization
+      ? 'private, no-store'
+      : 'public, s-maxage=30, stale-while-revalidate=300',
   );
   next();
 };
@@ -112,7 +114,10 @@ catalogRouter.get('/home', async (req, res) => {
   );
 });
 
-const sortColumns: Record<CatalogSort, { column: string; ascending: boolean; nullsFirst?: boolean }> = {
+const sortColumns: Record<
+  CatalogSort,
+  { column: string; ascending: boolean; nullsFirst?: boolean }
+> = {
   newest: { column: 'created_at', ascending: false },
   cutoff: { column: 'cutoff_at', ascending: true, nullsFirst: false },
   best: { column: 'units_sold', ascending: false },
@@ -140,7 +145,15 @@ catalogRouter.get('/products', async (req, res) => {
     const tsquery = toTsQuery(query.q);
     // Nothing searchable in the text (only punctuation): no results rather than everything.
     if (!tsquery) {
-      res.json(catalogResponseSchema.parse({ items: [], page: 1, pageSize: CATALOG_PAGE_SIZE, total: 0, totalPages: 0 }));
+      res.json(
+        catalogResponseSchema.parse({
+          items: [],
+          page: 1,
+          pageSize: CATALOG_PAGE_SIZE,
+          total: 0,
+          totalPages: 0,
+        }),
+      );
       return;
     }
     q = q.textSearch('search', tsquery, { config: 'simple' });
@@ -222,9 +235,6 @@ const DETAIL_SELECT =
   'variants:product_variants(id, name, price_centavos, availability, is_active, sort), ' +
   'pob:pob_offers(description, total_slots, claimed_slots, is_active)';
 
-type Embedded<T> = T | T[] | null;
-const one = <T>(v: Embedded<T>): T | null => (Array.isArray(v) ? (v[0] ?? null) : v);
-
 catalogRouter.get('/products/:slug', async (req, res) => {
   const slug = slugSchema.safeParse(req.params.slug);
   if (!slug.success) throw new HttpError(404, 'not_found', 'Product not found');
@@ -239,54 +249,5 @@ catalogRouter.get('/products/:slug', async (req, res) => {
   if (error) throw error;
   if (!data) throw new HttpError(404, 'not_found', 'Product not found');
 
-  // supabase-js is untyped here, so the row is checked by the response schema below.
-  const p = data as unknown as Record<string, any>;
-  const batch = one<Record<string, any>>(p.batch);
-  const pob = one<Record<string, any>>(p.pob);
-  const variants = ((p.variants ?? []) as Record<string, any>[])
-    .filter((v) => v.is_active)
-    .sort((a, b) => a.sort - b.sort);
-  const images = ((p.images ?? []) as Record<string, any>[]).sort((a, b) => a.sort - b.sort);
-
-  res.json(
-    productDetailSchema.parse({
-      id: p.id,
-      slug: p.slug,
-      name: p.name,
-      type: p.type,
-      state: productState({
-        type: p.type,
-        opensAt: p.opens_at,
-        cutoffAt: batch?.cutoff_at ?? null,
-        batchStatus: batch?.status ?? null,
-        inStock: variants.some((v) => v.availability !== 'sold_out'),
-        hasVariants: variants.length > 0,
-      }),
-      description: p.description,
-      inclusions: p.inclusions,
-      shippingNotes: p.shipping_notes,
-      tags: p.tags ?? [],
-      isLimited: p.is_limited,
-      countsTowardCharts: p.counts_toward_charts,
-      releaseDate: p.release_date,
-      perCustomerLimit: p.per_customer_limit,
-      opensAt: p.opens_at,
-      artist: one(p.artist),
-      category: one(p.category),
-      batch:
-        p.type === 'preorder' && batch
-          ? { name: batch.name, cutoffAt: batch.cutoff_at, etaText: batch.eta_text }
-          : null,
-      pob: pob?.is_active
-        ? { description: pob.description, claimed: pob.claimed_slots, total: pob.total_slots }
-        : null,
-      images: images.map((i) => ({ id: i.id, url: mediaUrl(i.path), alt: i.alt })),
-      variants: variants.map((v) => ({
-        id: v.id,
-        name: v.name,
-        priceCentavos: v.price_centavos,
-        availability: v.availability,
-      })),
-    }),
-  );
+  res.json(productDetailSchema.parse(toDetail(data)));
 });

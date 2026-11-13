@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { ProductCard, ProductState } from '@wonwoo/shared';
+import type { ProductCard, ProductDetail, ProductState } from '@wonwoo/shared';
 import { getEnv } from '../../config/env.js';
 
 /** Columns read from the `catalog_products` view (security_invoker: RLS applies to the caller). */
@@ -106,4 +106,101 @@ export function toTsQuery(q: string): string | null {
     .slice(0, 8)
     .map((w) => `${w}:*`)
     .join(' & ');
+}
+
+/** PostgREST returns a to-one embed as an object, but be lenient if it comes back as a one-item array. */
+const toOne = <S extends z.ZodType>(schema: S) =>
+  z.preprocess((v) => (Array.isArray(v) ? (v[0] ?? null) : v), schema.nullable());
+
+const detailRowSchema = z.object({
+  id: z.string(),
+  slug: z.string(),
+  name: z.string(),
+  type: z.enum(['onhand', 'preorder']),
+  description: z.string().nullable(),
+  inclusions: z.string().nullable(),
+  shipping_notes: z.string().nullable(),
+  per_customer_limit: z.number().int().nullable(),
+  opens_at: z.string().nullable(),
+  tags: z.array(z.string()).nullable(),
+  is_limited: z.boolean(),
+  counts_toward_charts: z.boolean(),
+  release_date: z.string().nullable(),
+  artist: toOne(z.object({ name: z.string(), slug: z.string() })),
+  category: toOne(z.object({ name: z.string(), slug: z.string() })),
+  batch: toOne(
+    z.object({
+      name: z.string(),
+      cutoff_at: z.string(),
+      eta_text: z.string().nullable(),
+      status: z.string(),
+    }),
+  ),
+  pob: toOne(
+    z.object({
+      description: z.string(),
+      total_slots: z.number().int(),
+      claimed_slots: z.number().int(),
+      is_active: z.boolean(),
+    }),
+  ),
+  images: z.array(
+    z.object({ id: z.string(), path: z.string(), alt: z.string().nullable(), sort: z.number() }),
+  ),
+  variants: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      price_centavos: z.number().int(),
+      availability: z.enum(['in_stock', 'low_stock', 'sold_out']),
+      is_active: z.boolean(),
+      sort: z.number(),
+    }),
+  ),
+});
+
+/** Maps the product + embeds row to the public detail shape. No stock numbers are ever selected. */
+export function toDetail(raw: unknown): ProductDetail {
+  const p = detailRowSchema.parse(raw);
+  const variants = p.variants.filter((v) => v.is_active).sort((a, b) => a.sort - b.sort);
+  const images = [...p.images].sort((a, b) => a.sort - b.sort);
+  return {
+    id: p.id,
+    slug: p.slug,
+    name: p.name,
+    type: p.type,
+    state: productState({
+      type: p.type,
+      opensAt: p.opens_at,
+      cutoffAt: p.batch?.cutoff_at ?? null,
+      batchStatus: p.batch?.status ?? null,
+      inStock: variants.some((v) => v.availability !== 'sold_out'),
+      hasVariants: variants.length > 0,
+    }),
+    description: p.description,
+    inclusions: p.inclusions,
+    shippingNotes: p.shipping_notes,
+    tags: p.tags ?? [],
+    isLimited: p.is_limited,
+    countsTowardCharts: p.counts_toward_charts,
+    releaseDate: p.release_date,
+    perCustomerLimit: p.per_customer_limit,
+    opensAt: p.opens_at,
+    artist: p.artist,
+    category: p.category,
+    batch:
+      p.type === 'preorder' && p.batch
+        ? { name: p.batch.name, cutoffAt: p.batch.cutoff_at, etaText: p.batch.eta_text }
+        : null,
+    pob: p.pob?.is_active
+      ? { description: p.pob.description, claimed: p.pob.claimed_slots, total: p.pob.total_slots }
+      : null,
+    images: images.map((i) => ({ id: i.id, url: mediaUrl(i.path) ?? '', alt: i.alt })),
+    variants: variants.map((v) => ({
+      id: v.id,
+      name: v.name,
+      priceCentavos: v.price_centavos,
+      availability: v.availability,
+    })),
+  };
 }

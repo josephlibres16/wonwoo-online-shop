@@ -68,7 +68,7 @@ select is(
 select is(
   (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'private'
-      and p.proname not in ('is_staff', 'is_owner', 'product_is_visible')
+      and p.proname not in ('is_staff', 'is_owner', 'product_is_visible', 'product_units_sold')
       and (has_function_privilege('anon', p.oid, 'execute')
            or has_function_privilege('authenticated', p.oid, 'execute'))),
   0::bigint,

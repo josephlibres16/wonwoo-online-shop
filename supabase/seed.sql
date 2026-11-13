@@ -195,12 +195,50 @@ update public.variant_stock vs
    and (v.sku in ('TXT-ALB-SET', 'SKZ-LS-V2', 'SVT-CLOSED', 'ENH-HIDDEN', 'TXT-FUTURE')
         or v.sku like 'BINDER-%');
 
-insert into public.pob_offers (product_id, description, total_slots, claimed_slots)
-select p.id, 'Exclusive shop photocard', 100, x.claimed
-  from (values ('txt-studio-album-set-sample', 82), ('stray-kids-lightstick-v2-sample', 64)) as x (slug, claimed)
+insert into public.pob_offers (product_id, description, total_slots)
+select p.id, 'Exclusive shop photocard', 100
+  from (values ('txt-studio-album-set-sample'), ('stray-kids-lightstick-v2-sample')) as x (slug)
   join public.products p on p.slug = x.slug;
-update public.pob_offers set claimed_slots = 62
- where product_id = (select id from public.products where slug = 'seventeen-mini-album-sample');
+
+-- Demo sales: real held orders (not just numbers) so the POB 'claimed' bars, best sellers and the stock
+-- and POB invariants all agree. Placed by the demo customer, awaiting payment far into the future.
+do $$
+declare
+  r record;
+  v_user uuid := (select id from public.profiles where email = 'customer@wonwoo.test');
+  v_order uuid;
+  v_item uuid;
+begin
+  for r in
+    select p.id as product_id, p.name as product_name, p.type, p.batch_id, v.id as variant_id,
+           v.name as variant_name, v.sku, v.price_centavos, d.qty, d.pob_qty,
+           (select o.id from public.pob_offers o where o.product_id = p.id) as pob_offer_id
+      from (values
+        ('SVT-MINI-A', 62, 62), ('TXT-ALB-SET', 82, 82), ('SKZ-LS-V2', 64, 64),
+        ('SVT-LS-V3', 4, 0), ('ENH-ALB-STD', 20, 0), ('BINDER-3', 2, 0)
+      ) as d (sku, qty, pob_qty)
+      join public.product_variants v on v.sku = d.sku
+      join public.products p on p.id = v.product_id
+  loop
+    insert into public.orders (user_id, kind, batch_id, status, subtotal_centavos, total_centavos,
+                               payment_due_at, shipping_address)
+    values (v_user, r.type, r.batch_id, 'awaiting_payment', r.price_centavos * r.qty,
+            r.price_centavos * r.qty, now() + interval '365 days', '{"demo": true}')
+    returning id into v_order;
+    insert into public.order_items (order_id, variant_id, product_id, product_name, variant_name, sku,
+                                    unit_price_centavos, qty, pob_qty)
+    values (v_order, r.variant_id, r.product_id, r.product_name, r.variant_name, r.sku,
+            r.price_centavos, r.qty, r.pob_qty)
+    returning id into v_item;
+    insert into public.stock_holds (order_item_id, variant_id, qty) values (v_item, r.variant_id, r.qty);
+    update public.variant_stock set stock_reserved = stock_reserved + r.qty where variant_id = r.variant_id;
+    if r.pob_qty > 0 then
+      insert into public.pob_claims (order_item_id, pob_offer_id, qty) values (v_item, r.pob_offer_id, r.pob_qty);
+      update public.pob_offers set claimed_slots = claimed_slots + r.pob_qty where id = r.pob_offer_id;
+    end if;
+  end loop;
+end
+$$;
 
 -- Images are local SVGs under apps/web/public/sample (a path starting with "/" is used as it is;
 -- real images are WebP files in the public `media` bucket, stored by the admin upload in phase 8).

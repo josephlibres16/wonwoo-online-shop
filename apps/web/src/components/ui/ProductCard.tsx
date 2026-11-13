@@ -18,6 +18,8 @@ export interface ProductCardProps {
   /** POB claimed / total; shows the "82% claimed" bar. */
   pob?: { claimed: number; total: number };
   soldOut?: boolean;
+  /** Versions have different prices: show "from ₱…". */
+  fromPrice?: boolean;
 }
 
 /** Product tile used on the home page, catalog and search. Matches the Concept D cards. */
@@ -32,6 +34,7 @@ export function ProductCard({
   rank,
   pob,
   soldOut,
+  fromPrice,
 }: ProductCardProps) {
   const shown: ProductBadgeKind[] = soldOut ? ['soldout'] : badges;
   return (
@@ -70,7 +73,10 @@ export function ProductCard({
       </div>
       <p className="mt-3 text-xs font-semibold uppercase tracking-wide text-muted">{artist}</p>
       <h3 className="line-clamp-2 font-semibold leading-snug">{name}</h3>
-      <p className="mt-1 text-lg font-extrabold text-primary">{formatPeso(priceCentavos)}</p>
+      <p className="mt-1 text-lg font-extrabold text-primary">
+        {fromPrice && <span className="mr-1 text-xs font-semibold text-muted">from</span>}
+        {formatPeso(priceCentavos)}
+      </p>
       {pob && pob.total > 0 && (
         <div className="mt-2">
           <ProgressBar

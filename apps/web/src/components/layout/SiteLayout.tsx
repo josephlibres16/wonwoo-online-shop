@@ -5,12 +5,14 @@ import { CategoryBar } from './CategoryBar';
 import { Footer } from './Footer';
 import { Header } from './Header';
 import { MobileMenu } from './MobileMenu';
+import { useNavCategories } from './nav';
 import { TopStrip } from './TopStrip';
 
 /** Shared shell for every customer page: top strip, header, category bar, page, footer, chat button. */
 export function SiteLayout() {
   const [menuOpen, setMenuOpen] = useState(false);
   const { pathname } = useLocation();
+  const categories = useNavCategories();
 
   // Return to the top whenever the page changes. (The phone menu closes itself through `onNavigate`.)
   useEffect(() => {
@@ -27,8 +29,8 @@ export function SiteLayout() {
       </a>
       <TopStrip />
       <Header menuOpen={menuOpen} onToggleMenu={() => setMenuOpen((open) => !open)} />
-      <MobileMenu open={menuOpen} onNavigate={() => setMenuOpen(false)} />
-      <CategoryBar />
+      <MobileMenu open={menuOpen} onNavigate={() => setMenuOpen(false)} categories={categories} />
+      <CategoryBar categories={categories} />
       <main id="main" className="mx-auto w-full max-w-7xl flex-1 px-4 py-6">
         <Outlet />
       </main>

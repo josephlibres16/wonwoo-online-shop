@@ -160,7 +160,9 @@ export const productDetailSchema = z.object({
   batch: z
     .object({ name: z.string(), cutoffAt: z.string(), etaText: z.string().nullable() })
     .nullable(),
-  pob: z.object({ description: z.string(), claimed: z.number().int(), total: z.number().int() }).nullable(),
+  pob: z
+    .object({ description: z.string(), claimed: z.number().int(), total: z.number().int() })
+    .nullable(),
   images: z.array(z.object({ id: z.string(), url: z.string(), alt: z.string().nullable() })),
   variants: z.array(productVariantSchema),
 });

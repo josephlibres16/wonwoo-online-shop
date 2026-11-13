@@ -3,11 +3,13 @@ import { SiteLayout } from '../components/layout/SiteLayout';
 import { RequireAuth, RequireRole } from '../features/auth/guards';
 import { AccountPage } from '../pages/AccountPage';
 import { AdminPage } from '../pages/AdminPage';
+import { CatalogPage, SearchPage } from '../pages/CatalogPage';
 import { AuthCallbackPage } from '../pages/AuthCallbackPage';
 import { ForgotPasswordPage } from '../pages/ForgotPasswordPage';
 import { HomePage } from '../pages/HomePage';
 import { LoginPage } from '../pages/LoginPage';
 import { NotFoundPage } from '../pages/NotFoundPage';
+import { ProductPage } from '../pages/ProductPage';
 import { ResetPasswordPage } from '../pages/ResetPasswordPage';
 import { SignUpPage } from '../pages/SignUpPage';
 import { StyleGuidePage } from '../pages/StyleGuidePage';
@@ -15,6 +17,9 @@ import { StyleGuidePage } from '../pages/StyleGuidePage';
 // Customer pages share the site shell (top strip, header, category bar, footer).
 const shopRoutes: RouteObject[] = [
   { path: '/', element: <HomePage /> },
+  { path: '/catalog', element: <CatalogPage /> },
+  { path: '/search', element: <SearchPage /> },
+  { path: '/products/:slug', element: <ProductPage /> },
   { path: '/login', element: <LoginPage /> },
   { path: '/signup', element: <SignUpPage /> },
   { path: '/forgot-password', element: <ForgotPasswordPage /> },
