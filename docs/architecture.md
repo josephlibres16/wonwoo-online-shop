@@ -166,7 +166,7 @@ Conventions: `uuid` primary keys (`gen_random_uuid()`), `timestamptz` everywhere
 | processing | arrived_ph | staff | pre-orders only; one order, or a whole batch with `mark_batch_arrived` |
 | processing (on-hand), arrived_ph | packed | staff | |
 | packed | shipped | staff | courier and tracking number required |
-| shipped | delivered | staff | |
+| shipped | delivered | staff, or the customer ("Order received") | |
 | processing, arrived_ph, packed | refunded | staff | `record_refund` covering the full paid amount; releases stock and POB |
 | cancelled (unpaid) | under_review | staff | reinstating after a late receipt (A6); only if stock can be held again |
 
@@ -305,6 +305,7 @@ Catalog responses are cached at the CDN (`s-maxage=30, stale-while-revalidate=30
 | `GET /bank-accounts` | Accounts to pay into |
 | `GET /orders`, `GET /orders/:orderNumber` | My orders; detail with items, timeline, payments, balance due |
 | `POST /orders/:id/cancel` | Only while unpaid |
+| `POST /orders/:id/received` | "Order received" — shipped → delivered |
 | `POST /orders/:id/receipt-uploads` | Step 1 of §8 |
 | `POST /orders/:id/payments` | Step 3 of §8 |
 | `GET /payments/:id/receipt-link` | Own receipts |

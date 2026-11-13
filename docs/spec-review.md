@@ -4,6 +4,8 @@ Reviewed Nov 14, 2026 as part of phase 0. The spec is solid overall: the roles, 
 
 Each item has a **default** — what `docs/architecture.md` assumes unless you decide otherwise. Items marked **(client)** need the shop owner's answer.
 
+**Status:** the defaults below were written into `feature-spec.md` on Nov 14, 2026. The quotes in the "Issue" columns are from the spec as it was before that revision. The **(client)** items are still open and are listed in the spec's open questions.
+
 ## A. Rules that would cause real bugs if built as written
 
 | # | Issue | Why it matters | Default used in the architecture |
