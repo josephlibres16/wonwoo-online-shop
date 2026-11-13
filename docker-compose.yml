@@ -1,0 +1,16 @@
+# Runs the production API image locally. Build the bundle first: `npm run docker:up` does both.
+# The local Supabase stack is started separately with `supabase start`.
+services:
+  api:
+    build:
+      context: ./apps/api
+    env_file:
+      - ./apps/api/.env
+    environment:
+      PORT: '3001'
+      # Reach the host's Supabase stack from inside the container.
+      SUPABASE_URL: ${DOCKER_SUPABASE_URL:-http://host.docker.internal:54321}
+    ports:
+      - '3001:3001'
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'

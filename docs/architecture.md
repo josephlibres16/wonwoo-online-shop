@@ -6,7 +6,7 @@ It follows `feature-spec.md`. Where the spec was contradictory or silent, it use
 
 ## 1. The five rules everything else follows
 
-1. **Reads run as the caller; writes run through the API.** The browser never writes to the database directly. Every table has RLS enabled with *read-only* policies. No `insert`, `update` or `delete` policy exists for any browser role, so a stolen or tampered session can at worst read what that user was already allowed to read.
+1. **Reads run as the caller; writes run through the API.** The browser never writes to the database directly. Every table has RLS enabled with _read-only_ policies. No `insert`, `update` or `delete` policy exists for any browser role, so a stolen or tampered session can at worst read what that user was already allowed to read.
 2. **Anything that touches stock, POB slots or money is one Postgres function**, run in one transaction with row locks. The API calls the function; it never does "read stock, then write stock" as two steps.
 3. **Columns that customers must not see live in their own staff-only tables.** RLS hides rows, not columns, so stock counts, fraud-check results, receipt fingerprints and internal notes are split out (`variant_stock`, `payment_checks`, `receipts`, `order_notes`).
 4. **Money is integer centavos** in every table, API payload and piece of frontend state. Prices and fees are always read from the database inside the transaction, never taken from the request.
@@ -75,7 +75,9 @@ wonwoo-online-shop/
 └── CLAUDE.md
 ```
 
-To check in phase 1: whether a Vercel service's Docker build can see `packages/shared` outside its own root. If not, bundle the API (tsup/esbuild) so the shared code is compiled in before the image is built.
+**Phase 1 finding — shared code and the Docker build.** Vercel's Services docs (`root` is "the path to the service root"; a container service's `entrypoint` is "relative to the service's `root`") do not say that a container build can read files outside the service root, so we assume it cannot. The API is therefore bundled with **tsup** (`apps/api/tsup.config.ts`, `noExternal: [/.*/]`) into one self-contained `apps/api/dist/server.cjs` with `packages/shared` and all dependencies compiled in. `apps/api/Dockerfile` only copies `dist/`, so its build context is `apps/api` alone. Run `npm run build -w @wonwoo/api` before `docker build`; `npm run docker:up` does both, and the `api` service's `buildCommand` in `vercel.json` does the same on Vercel. Not yet verified on Vercel (no deploy in phase 1): re-check in phase 14 that the service `buildCommand` runs before the image build. If it does not, build `dist/` in CI or commit the build step into a root-level Dockerfile.
+
+`packages/shared` is consumed as TypeScript source (no build step); Vite, tsx and tsup compile it. Port: the image sets `PORT=80` (Vercel's container default); docker-compose overrides it to 3001.
 
 ## 4. Database schema
 
@@ -83,71 +85,71 @@ Conventions: `uuid` primary keys (`gen_random_uuid()`), `timestamptz` everywhere
 
 ### Enums
 
-| Enum | Values |
-| --- | --- |
-| `user_role` | customer, staff, owner |
-| `product_type` | onhand, preorder |
-| `product_status` | draft, published, hidden |
-| `availability` | in_stock, low_stock, sold_out |
-| `batch_status` | open, closed, ordered, arrived |
-| `order_status` | awaiting_payment, under_review, receipt_rejected, processing, arrived_ph, packed, shipped, delivered, cancelled, refunded |
-| `payment_status` | pending, approved, rejected |
-| `hold_status` | held, committed, released |
+| Enum             | Values                                                                                                                    |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `user_role`      | customer, staff, owner                                                                                                    |
+| `product_type`   | onhand, preorder                                                                                                          |
+| `product_status` | draft, published, hidden                                                                                                  |
+| `availability`   | in_stock, low_stock, sold_out                                                                                             |
+| `batch_status`   | open, closed, ordered, arrived                                                                                            |
+| `order_status`   | awaiting_payment, under_review, receipt_rejected, processing, arrived_ph, packed, shipped, delivered, cancelled, refunded |
+| `payment_status` | pending, approved, rejected                                                                                               |
+| `hold_status`    | held, committed, released                                                                                                 |
 
 ### Identity
 
-| Table | Columns | Notes |
-| --- | --- | --- |
-| `profiles` | `id` (= `auth.users.id`), `email`, `full_name`, `mobile`, `role` default customer, `is_blocked`, `consent_at`, `deleted_at` | Row created by a trigger on `auth.users` insert, always as `customer`. `email` kept in sync by trigger. Role changes only through the owner-only API. |
-| `addresses` | `user_id`, `recipient_name`, `mobile`, `region_code/name`, `province_code/name`, `city_code/name`, `barangay_code/name`, `street_line`, `postal_code`, `is_default` | PSGC codes plus the names, so an address still reads correctly if the dataset changes. One default per user (partial unique index). |
+| Table       | Columns                                                                                                                                                             | Notes                                                                                                                                                 |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `profiles`  | `id` (= `auth.users.id`), `email`, `full_name`, `mobile`, `role` default customer, `is_blocked`, `consent_at`, `deleted_at`                                         | Row created by a trigger on `auth.users` insert, always as `customer`. `email` kept in sync by trigger. Role changes only through the owner-only API. |
+| `addresses` | `user_id`, `recipient_name`, `mobile`, `region_code/name`, `province_code/name`, `city_code/name`, `barangay_code/name`, `street_line`, `postal_code`, `is_default` | PSGC codes plus the names, so an address still reads correctly if the dataset changes. One default per user (partial unique index).                   |
 
 ### Catalog
 
-| Table | Columns | Notes |
-| --- | --- | --- |
-| `artists` | `name`, `slug`, `image_path`, `sort`, `is_active` | |
-| `categories` | `name`, `slug`, `sort`, `is_active` | Drives the category bar. |
-| `preorder_batches` | `name`, `cutoff_at`, `eta_text`, `status`, `arrived_at` | One cut-off and one ETA per batch. Orders are split per batch. |
-| `products` | `artist_id`, `category_id`, `name`, `slug`, `description`, `inclusions`, `shipping_notes`, `type`, `batch_id`, `per_customer_limit`, `status`, `publish_at`, `opens_at`, `tags text[]`, `is_limited`, `counts_toward_charts`, `release_date`, `search tsvector` | `check (type = 'onhand' or batch_id is not null)`. Visible when `status = 'published'` and `publish_at` has passed. Orderable when `opens_at` has passed and (for pre-orders) the batch is open and before cut-off. |
-| `product_images` | `product_id`, `path`, `alt`, `sort` | Path prefix in the `media` bucket; each image is stored at 3 widths as WebP. |
-| `product_variants` | `product_id`, `name`, `sku` unique, `price_centavos`, `sort`, `is_active`, `availability` | The public face of a version. `availability` is maintained by trigger from `variant_stock`. |
-| `variant_stock` | `variant_id` PK, `stock_total` (null = no cap), `stock_reserved` default 0, `low_stock_threshold` | **Staff-only.** `check (stock_reserved >= 0)` and `check (stock_total is null or stock_reserved <= stock_total)` — the database itself refuses an oversell. This is the row `place_order` locks. |
-| `pob_offers` | `product_id` unique, `description`, `total_slots`, `claimed_slots`, `is_active` | `check (claimed_slots between 0 and total_slots)`. Public, so the "62 of 100 claimed" bar can be shown. |
+| Table              | Columns                                                                                                                                                                                                                                                         | Notes                                                                                                                                                                                                               |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `artists`          | `name`, `slug`, `image_path`, `sort`, `is_active`                                                                                                                                                                                                               |                                                                                                                                                                                                                     |
+| `categories`       | `name`, `slug`, `sort`, `is_active`                                                                                                                                                                                                                             | Drives the category bar.                                                                                                                                                                                            |
+| `preorder_batches` | `name`, `cutoff_at`, `eta_text`, `status`, `arrived_at`                                                                                                                                                                                                         | One cut-off and one ETA per batch. Orders are split per batch.                                                                                                                                                      |
+| `products`         | `artist_id`, `category_id`, `name`, `slug`, `description`, `inclusions`, `shipping_notes`, `type`, `batch_id`, `per_customer_limit`, `status`, `publish_at`, `opens_at`, `tags text[]`, `is_limited`, `counts_toward_charts`, `release_date`, `search tsvector` | `check (type = 'onhand' or batch_id is not null)`. Visible when `status = 'published'` and `publish_at` has passed. Orderable when `opens_at` has passed and (for pre-orders) the batch is open and before cut-off. |
+| `product_images`   | `product_id`, `path`, `alt`, `sort`                                                                                                                                                                                                                             | Path prefix in the `media` bucket; each image is stored at 3 widths as WebP.                                                                                                                                        |
+| `product_variants` | `product_id`, `name`, `sku` unique, `price_centavos`, `sort`, `is_active`, `availability`                                                                                                                                                                       | The public face of a version. `availability` is maintained by trigger from `variant_stock`.                                                                                                                         |
+| `variant_stock`    | `variant_id` PK, `stock_total` (null = no cap), `stock_reserved` default 0, `low_stock_threshold`                                                                                                                                                               | **Staff-only.** `check (stock_reserved >= 0)` and `check (stock_total is null or stock_reserved <= stock_total)` — the database itself refuses an oversell. This is the row `place_order` locks.                    |
+| `pob_offers`       | `product_id` unique, `description`, `total_slots`, `claimed_slots`, `is_active`                                                                                                                                                                                 | `check (claimed_slots between 0 and total_slots)`. Public, so the "62 of 100 claimed" bar can be shown.                                                                                                             |
 
 ### Cart and orders
 
-| Table | Columns | Notes |
-| --- | --- | --- |
-| `cart_items` | PK (`user_id`, `variant_id`), `qty check (between 1 and 99)` | Guest cart lives in the browser and is merged at login. Nothing is reserved here. |
-| `checkouts` | `user_id`, `idempotency_key`, unique (`user_id`, `idempotency_key`) | Groups the orders created by one checkout and makes a double-click or retry return the same orders. |
-| `orders` | `order_number` (`WW-` + sequence), `user_id`, `checkout_id`, `kind` (`product_type`), `batch_id`, `status`, `subtotal_centavos`, `shipping_fee_centavos`, `packaging_fee_centavos`, `total_centavos`, `paid_centavos`, `refunded_centavos`, `payment_due_at`, `shipping_address jsonb` (snapshot), `courier_id`, `courier_name`, `tracking_number`, `customer_note`, `cancel_reason`, `placed_at`, `paid_at`, `shipped_at`, `delivered_at`, `cancelled_at` | `check (total = subtotal + shipping + packaging)`. `paid_centavos` is the sum of approved payments, updated only by `review_payment`. `payment_due_at` is null while a receipt is under review (A4). |
-| `order_items` | `order_id`, `variant_id`, `product_id`, `product_name`, `variant_name`, `sku`, `unit_price_centavos`, `qty`, `pob_qty` | Name, SKU and price are snapshots taken at checkout. `pob_qty` = how many units of this line got a POB slot. |
-| `stock_holds` | `order_item_id` unique, `variant_id`, `qty`, `status`, `released_at` | **Staff-only.** held → committed (order fully paid) → or released (order cancelled). The unique key makes a release impossible to apply twice. |
-| `pob_claims` | `order_item_id` unique, `pob_offer_id`, `qty`, `status` (held / released), `released_at` | **Staff-only.** |
-| `order_events` | `order_id`, `from_status`, `to_status`, `actor_id` (null = system), `note` | The customer-visible timeline. Append-only. |
-| `order_notes` | `order_id`, `author_id`, `body` | **Staff-only** internal notes. |
+| Table          | Columns                                                                                                                                                                                                                                                                                                                                                                                                                                                    | Notes                                                                                                                                                                                                |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cart_items`   | PK (`user_id`, `variant_id`), `qty check (between 1 and 99)`                                                                                                                                                                                                                                                                                                                                                                                               | Guest cart lives in the browser and is merged at login. Nothing is reserved here.                                                                                                                    |
+| `checkouts`    | `user_id`, `idempotency_key`, unique (`user_id`, `idempotency_key`)                                                                                                                                                                                                                                                                                                                                                                                        | Groups the orders created by one checkout and makes a double-click or retry return the same orders.                                                                                                  |
+| `orders`       | `order_number` (`WW-` + sequence), `user_id`, `checkout_id`, `kind` (`product_type`), `batch_id`, `status`, `subtotal_centavos`, `shipping_fee_centavos`, `packaging_fee_centavos`, `total_centavos`, `paid_centavos`, `refunded_centavos`, `payment_due_at`, `shipping_address jsonb` (snapshot), `courier_id`, `courier_name`, `tracking_number`, `customer_note`, `cancel_reason`, `placed_at`, `paid_at`, `shipped_at`, `delivered_at`, `cancelled_at` | `check (total = subtotal + shipping + packaging)`. `paid_centavos` is the sum of approved payments, updated only by `review_payment`. `payment_due_at` is null while a receipt is under review (A4). |
+| `order_items`  | `order_id`, `variant_id`, `product_id`, `product_name`, `variant_name`, `sku`, `unit_price_centavos`, `qty`, `pob_qty`                                                                                                                                                                                                                                                                                                                                     | Name, SKU and price are snapshots taken at checkout. `pob_qty` = how many units of this line got a POB slot.                                                                                         |
+| `stock_holds`  | `order_item_id` unique, `variant_id`, `qty`, `status`, `released_at`                                                                                                                                                                                                                                                                                                                                                                                       | **Staff-only.** held → committed (order fully paid) → or released (order cancelled). The unique key makes a release impossible to apply twice.                                                       |
+| `pob_claims`   | `order_item_id` unique, `pob_offer_id`, `qty`, `status` (held / released), `released_at`                                                                                                                                                                                                                                                                                                                                                                   | **Staff-only.**                                                                                                                                                                                      |
+| `order_events` | `order_id`, `from_status`, `to_status`, `actor_id` (null = system), `note`                                                                                                                                                                                                                                                                                                                                                                                 | The customer-visible timeline. Append-only.                                                                                                                                                          |
+| `order_notes`  | `order_id`, `author_id`, `body`                                                                                                                                                                                                                                                                                                                                                                                                                            | **Staff-only** internal notes.                                                                                                                                                                       |
 
 ### Payments
 
-| Table | Columns | Notes |
-| --- | --- | --- |
-| `payments` | `order_id`, `user_id`, `bank_account_id`, `bank_name` (snapshot), `declared_amount_centavos`, `reference_number`, `reference_norm` (generated: digits and letters only, upper-cased; indexed), `transferred_on`, `status`, `approved_amount_centavos`, `reject_reason`, `reviewed_by`, `reviewed_at`, `is_late` | One row per transfer. Many per order. `reject_reason` is shown to the customer. |
-| `payment_checks` | `payment_id` PK, `amount_diff_centavos`, `reference_reused_payment_id`, `duplicate_receipt_id`, `is_late`, `is_flagged` | **Staff-only.** The auto-check results. Kept apart so customers can't see which fraud check they tripped. |
-| `receipts` | `payment_id` unique, `storage_path`, `mime_type`, `size_bytes`, `sha256` (indexed), `phash` (images only; indexed) | **Staff-only table.** Customers get their own receipt through an API route that checks ownership and returns a signed link. |
-| `refunds` | `order_id`, `amount_centavos`, `method`, `reference_number`, `reason`, `created_by` | A record of money sent back by hand. Changes the order status only when it refunds the whole order (A2). |
+| Table            | Columns                                                                                                                                                                                                                                                                                                         | Notes                                                                                                                       |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `payments`       | `order_id`, `user_id`, `bank_account_id`, `bank_name` (snapshot), `declared_amount_centavos`, `reference_number`, `reference_norm` (generated: digits and letters only, upper-cased; indexed), `transferred_on`, `status`, `approved_amount_centavos`, `reject_reason`, `reviewed_by`, `reviewed_at`, `is_late` | One row per transfer. Many per order. `reject_reason` is shown to the customer.                                             |
+| `payment_checks` | `payment_id` PK, `amount_diff_centavos`, `reference_reused_payment_id`, `duplicate_receipt_id`, `is_late`, `is_flagged`                                                                                                                                                                                         | **Staff-only.** The auto-check results. Kept apart so customers can't see which fraud check they tripped.                   |
+| `receipts`       | `payment_id` unique, `storage_path`, `mime_type`, `size_bytes`, `sha256` (indexed), `phash` (images only; indexed)                                                                                                                                                                                              | **Staff-only table.** Customers get their own receipt through an API route that checks ownership and returns a signed link. |
+| `refunds`        | `order_id`, `amount_centavos`, `method`, `reference_number`, `reason`, `created_by`                                                                                                                                                                                                                             | A record of money sent back by hand. Changes the order status only when it refunds the whole order (A2).                    |
 
 ### Settings, content, operations
 
-| Table | Columns | Notes |
-| --- | --- | --- |
-| `bank_accounts` | `kind` (bank / ewallet), `bank_name`, `account_name`, `account_number`, `instructions`, `is_active`, `sort` | Shown to logged-in customers only. Owner-only edits. |
-| `couriers` | `name`, `fee_centavos`, `is_active`, `sort` | Flat fee per courier in the MVP (B3). |
-| `settings` | `key` PK, `value jsonb`, `is_public` | Keys: `payment_deadline_hours`, `reminder_hours_before`, `packaging_fee_centavos`, `announcement`, `store_closed`, `late_upload_days`, `staff_alert_email`. |
-| `banners` | `image_path`, `link_url`, `sort`, `is_active` | |
-| `pages` | `slug` PK, `title`, `body_md` | How to pay, Shipping, FAQs, Terms, Privacy, Contact. |
-| `audit_log` | `id bigint identity`, `actor_id`, `actor_role`, `action`, `entity`, `entity_id`, `before jsonb`, `after jsonb`, `created_at` | Append-only: a trigger raises on any `update` or `delete`. |
-| `email_outbox` | `to_email`, `template`, `payload jsonb`, `dedupe_key` unique, `status` (queued / sent / failed), `attempts`, `send_after`, `sent_at` | Service-only. Written in the same transaction as the event that causes the email. |
-| `rate_limits` | PK (`key`, `window_start`), `count` | Service-only. Fixed-window counter used by the API's rate limiter, since a serverless API has no shared memory. |
+| Table           | Columns                                                                                                                              | Notes                                                                                                                                                       |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bank_accounts` | `kind` (bank / ewallet), `bank_name`, `account_name`, `account_number`, `instructions`, `is_active`, `sort`                          | Shown to logged-in customers only. Owner-only edits.                                                                                                        |
+| `couriers`      | `name`, `fee_centavos`, `is_active`, `sort`                                                                                          | Flat fee per courier in the MVP (B3).                                                                                                                       |
+| `settings`      | `key` PK, `value jsonb`, `is_public`                                                                                                 | Keys: `payment_deadline_hours`, `reminder_hours_before`, `packaging_fee_centavos`, `announcement`, `store_closed`, `late_upload_days`, `staff_alert_email`. |
+| `banners`       | `image_path`, `link_url`, `sort`, `is_active`                                                                                        |                                                                                                                                                             |
+| `pages`         | `slug` PK, `title`, `body_md`                                                                                                        | How to pay, Shipping, FAQs, Terms, Privacy, Contact.                                                                                                        |
+| `audit_log`     | `id bigint identity`, `actor_id`, `actor_role`, `action`, `entity`, `entity_id`, `before jsonb`, `after jsonb`, `created_at`         | Append-only: a trigger raises on any `update` or `delete`.                                                                                                  |
+| `email_outbox`  | `to_email`, `template`, `payload jsonb`, `dedupe_key` unique, `status` (queued / sent / failed), `attempts`, `send_after`, `sent_at` | Service-only. Written in the same transaction as the event that causes the email.                                                                           |
+| `rate_limits`   | PK (`key`, `window_start`), `count`                                                                                                  | Service-only. Fixed-window counter used by the API's rate limiter, since a serverless API has no shared memory.                                             |
 
 ### Not built in the MVP (named now so nothing collides later)
 
@@ -155,20 +157,20 @@ Conventions: `uuid` primary keys (`gen_random_uuid()`), `timestamptz` everywhere
 
 ## 5. Order and payment state machine
 
-| From | To | Who | How |
-| --- | --- | --- | --- |
-| — | awaiting_payment | customer | `place_order` — holds stock and POB, sets `payment_due_at` |
-| awaiting_payment, receipt_rejected | under_review | customer | `submit_payment` — clears `payment_due_at` |
-| under_review | processing | staff | `review_payment` approve, and approved total ≥ order total; holds become committed |
-| under_review | awaiting_payment | staff | approve, but a balance remains (A1); new `payment_due_at` |
-| under_review | receipt_rejected | staff | reject with a reason, and no other payment is pending; new `payment_due_at` |
-| awaiting_payment, receipt_rejected | cancelled | customer, staff, system | `cancel_order` — releases stock and POB. Customer and system only when `paid_centavos = 0` (A5) |
-| processing | arrived_ph | staff | pre-orders only; one order, or a whole batch with `mark_batch_arrived` |
-| processing (on-hand), arrived_ph | packed | staff | |
-| packed | shipped | staff | courier and tracking number required |
-| shipped | delivered | staff, or the customer ("Order received") | |
-| processing, arrived_ph, packed | refunded | staff | `record_refund` covering the full paid amount; releases stock and POB |
-| cancelled (unpaid) | under_review | staff | reinstating after a late receipt (A6); only if stock can be held again |
+| From                               | To               | Who                                       | How                                                                                             |
+| ---------------------------------- | ---------------- | ----------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| —                                  | awaiting_payment | customer                                  | `place_order` — holds stock and POB, sets `payment_due_at`                                      |
+| awaiting_payment, receipt_rejected | under_review     | customer                                  | `submit_payment` — clears `payment_due_at`                                                      |
+| under_review                       | processing       | staff                                     | `review_payment` approve, and approved total ≥ order total; holds become committed              |
+| under_review                       | awaiting_payment | staff                                     | approve, but a balance remains (A1); new `payment_due_at`                                       |
+| under_review                       | receipt_rejected | staff                                     | reject with a reason, and no other payment is pending; new `payment_due_at`                     |
+| awaiting_payment, receipt_rejected | cancelled        | customer, staff, system                   | `cancel_order` — releases stock and POB. Customer and system only when `paid_centavos = 0` (A5) |
+| processing                         | arrived_ph       | staff                                     | pre-orders only; one order, or a whole batch with `mark_batch_arrived`                          |
+| processing (on-hand), arrived_ph   | packed           | staff                                     |                                                                                                 |
+| packed                             | shipped          | staff                                     | courier and tracking number required                                                            |
+| shipped                            | delivered        | staff, or the customer ("Order received") |                                                                                                 |
+| processing, arrived_ph, packed     | refunded         | staff                                     | `record_refund` covering the full paid amount; releases stock and POB                           |
+| cancelled (unpaid)                 | under_review     | staff                                     | reinstating after a late receipt (A6); only if stock can be held again                          |
 
 Any transition not in this table is rejected by the database function, not just hidden in the UI. Extra payments can be submitted and approved in any paid state (for example a shipping fee collected later); they add to `paid_centavos` without changing the status.
 
@@ -234,21 +236,21 @@ RLS is enabled on every table. Helper functions `private.is_staff()` and `privat
 
 **No table has an insert, update or delete policy.** All writes go through the API's service role.
 
-| Table | Not logged in | Customer | Staff | Owner |
-| --- | --- | --- | --- | --- |
-| `artists`, `categories`, `preorder_batches`, `banners`, `pages` | read active | read active | read all | read all |
-| `products`, `product_images`, `product_variants` | read published | read published | read all | read all |
-| `pob_offers` | read (published products) | same | read all | read all |
-| `variant_stock`, `stock_holds`, `pob_claims` | — | — | read | read |
-| `settings` | read `is_public` rows | read `is_public` rows | read all | read all |
-| `couriers` | read active | read active | read all | read all |
-| `bank_accounts` | — | read active | read all | read all |
-| `profiles` | — | read own row | read all | read all |
-| `addresses`, `cart_items`, `checkouts` | — | read own | — | — |
-| `orders`, `order_items`, `order_events`, `payments`, `refunds` | — | read own | read all | read all |
-| `payment_checks`, `receipts`, `order_notes` | — | — | read | read |
-| `audit_log` | — | — | — | read |
-| `email_outbox`, `rate_limits` | — | — | — | — |
+| Table                                                           | Not logged in             | Customer              | Staff    | Owner    |
+| --------------------------------------------------------------- | ------------------------- | --------------------- | -------- | -------- |
+| `artists`, `categories`, `preorder_batches`, `banners`, `pages` | read active               | read active           | read all | read all |
+| `products`, `product_images`, `product_variants`                | read published            | read published        | read all | read all |
+| `pob_offers`                                                    | read (published products) | same                  | read all | read all |
+| `variant_stock`, `stock_holds`, `pob_claims`                    | —                         | —                     | read     | read     |
+| `settings`                                                      | read `is_public` rows     | read `is_public` rows | read all | read all |
+| `couriers`                                                      | read active               | read active           | read all | read all |
+| `bank_accounts`                                                 | —                         | read active           | read all | read all |
+| `profiles`                                                      | —                         | read own row          | read all | read all |
+| `addresses`, `cart_items`, `checkouts`                          | —                         | read own              | —        | —        |
+| `orders`, `order_items`, `order_events`, `payments`, `refunds`  | —                         | read own              | read all | read all |
+| `payment_checks`, `receipts`, `order_notes`                     | —                         | —                     | read     | read     |
+| `audit_log`                                                     | —                         | —                     | —        | read     |
+| `email_outbox`, `rate_limits`                                   | —                         | —                     | —        | —        |
 
 Other protections at the database level:
 
@@ -258,10 +260,10 @@ Other protections at the database level:
 
 ## 8. Files
 
-| Bucket | Access | Contents |
-| --- | --- | --- |
-| `receipts` | Private. No storage policies at all, so only the service role can touch it. Bucket limits: 5 MB; JPEG, PNG, PDF. | `{order_id}/{random}.{ext}` |
-| `media` | Public read. Writes by the service role only. | Product images and banners, stored as WebP at 3 widths (D6) |
+| Bucket     | Access                                                                                                           | Contents                                                    |
+| ---------- | ---------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `receipts` | Private. No storage policies at all, so only the service role can touch it. Bucket limits: 5 MB; JPEG, PNG, PDF. | `{order_id}/{random}.{ext}`                                 |
+| `media`    | Public read. Writes by the service role only.                                                                    | Product images and banners, stored as WebP at 3 widths (D6) |
 
 **Receipt upload, step by step (D2):**
 
@@ -279,52 +281,52 @@ Base path `/api/v1`. Every body and query is validated with the zod schema from 
 
 ### Public
 
-| Method and path | Purpose |
-| --- | --- |
-| `GET /health` | Uptime check |
-| `GET /site` | Announcement, categories, public settings, store-closed flag (one call for the layout) |
-| `GET /home` | Banners, closing-soon pre-orders, artists, best sellers |
-| `GET /products` | Catalog and search: `q`, `artist`, `category`, `type`, `min_price`, `max_price`, `in_stock`, `sort`, `page` |
-| `GET /products/:slug` | Product, images, versions, batch, POB |
-| `GET /products/:slug/live` | Availability per version and POB claimed count only — small and cached for a few seconds |
-| `GET /search/suggest?q=` | Live suggestions: artists and products |
-| `GET /artists`, `GET /pages/:slug`, `GET /couriers` | |
+| Method and path                                     | Purpose                                                                                                     |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `GET /health`                                       | Uptime check                                                                                                |
+| `GET /site`                                         | Announcement, categories, public settings, store-closed flag (one call for the layout)                      |
+| `GET /home`                                         | Banners, closing-soon pre-orders, artists, best sellers                                                     |
+| `GET /products`                                     | Catalog and search: `q`, `artist`, `category`, `type`, `min_price`, `max_price`, `in_stock`, `sort`, `page` |
+| `GET /products/:slug`                               | Product, images, versions, batch, POB                                                                       |
+| `GET /products/:slug/live`                          | Availability per version and POB claimed count only — small and cached for a few seconds                    |
+| `GET /search/suggest?q=`                            | Live suggestions: artists and products                                                                      |
+| `GET /artists`, `GET /pages/:slug`, `GET /couriers` |                                                                                                             |
 
 Catalog responses are cached at the CDN (`s-maxage=30, stale-while-revalidate=300`) so a drop-day rush mostly never reaches the database. Stock is always re-checked inside `place_order`, so a stale page can never oversell.
 
 ### Customer (logged in)
 
-| Method and path | Purpose |
-| --- | --- |
-| `GET /me`, `PATCH /me` | Profile (name, mobile) |
-| `POST /me/delete` | Anonymise the account |
-| `GET/POST /me/addresses`, `PATCH/DELETE /me/addresses/:id` | |
-| `GET /cart`, `PUT /cart/items/:variantId`, `DELETE /cart/items/:variantId`, `POST /cart/merge` | Cart; merge takes the guest cart at login |
-| `POST /checkout/preview` | Validates the cart, shows the split into orders, fees and totals, and any warnings |
-| `POST /checkout` | Calls `place_order`. Requires an `Idempotency-Key` header |
-| `GET /bank-accounts` | Accounts to pay into |
-| `GET /orders`, `GET /orders/:orderNumber` | My orders; detail with items, timeline, payments, balance due |
-| `POST /orders/:id/cancel` | Only while unpaid |
-| `POST /orders/:id/received` | "Order received" — shipped → delivered |
-| `POST /orders/:id/receipt-uploads` | Step 1 of §8 |
-| `POST /orders/:id/payments` | Step 3 of §8 |
-| `GET /payments/:id/receipt-link` | Own receipts |
+| Method and path                                                                                | Purpose                                                                            |
+| ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `GET /me`, `PATCH /me`                                                                         | Profile (name, mobile)                                                             |
+| `POST /me/delete`                                                                              | Anonymise the account                                                              |
+| `GET/POST /me/addresses`, `PATCH/DELETE /me/addresses/:id`                                     |                                                                                    |
+| `GET /cart`, `PUT /cart/items/:variantId`, `DELETE /cart/items/:variantId`, `POST /cart/merge` | Cart; merge takes the guest cart at login                                          |
+| `POST /checkout/preview`                                                                       | Validates the cart, shows the split into orders, fees and totals, and any warnings |
+| `POST /checkout`                                                                               | Calls `place_order`. Requires an `Idempotency-Key` header                          |
+| `GET /bank-accounts`                                                                           | Accounts to pay into                                                               |
+| `GET /orders`, `GET /orders/:orderNumber`                                                      | My orders; detail with items, timeline, payments, balance due                      |
+| `POST /orders/:id/cancel`                                                                      | Only while unpaid                                                                  |
+| `POST /orders/:id/received`                                                                    | "Order received" — shipped → delivered                                             |
+| `POST /orders/:id/receipt-uploads`                                                             | Step 1 of §8                                                                       |
+| `POST /orders/:id/payments`                                                                    | Step 3 of §8                                                                       |
+| `GET /payments/:id/receipt-link`                                                               | Own receipts                                                                       |
 
 ### Staff (`/admin`)
 
-| Method and path | Purpose |
-| --- | --- |
-| `GET /admin/dashboard` | The four count cards, recent orders, closing batches, low stock |
-| `GET /admin/payments?status=`, `GET /admin/payments/:id` | Queue (oldest first) and detail with auto-check results |
-| `POST /admin/payments/:id/approve`, `POST /admin/payments/:id/reject` | `review_payment` |
-| `GET /admin/orders`, `GET /admin/orders/:id` | Search, filters, detail |
-| `POST /admin/orders/:id/status`, `POST /admin/orders/:id/cancel`, `POST /admin/orders/:id/reinstate` | |
-| `POST /admin/orders/:id/notes`, `POST /admin/orders/:id/refunds` | |
-| `GET/POST /admin/products`, `GET/PATCH /admin/products/:id`, `POST /admin/products/:id/variants`, `PATCH /admin/variants/:id`, `PUT /admin/variants/:id/stock` | Products, versions, stock |
-| `POST /admin/products/:id/image-uploads`, `POST /admin/products/:id/images`, `DELETE /admin/images/:id` | Signed upload, then the API resizes and stores |
-| `PUT /admin/products/:id/pob` | POB description and slots |
-| `GET/POST /admin/batches`, `PATCH /admin/batches/:id`, `POST /admin/batches/:id/arrived` | Cut-off, ETA, close or extend, batch arrival |
-| `GET/POST/PATCH /admin/artists`, `/admin/categories` | |
+| Method and path                                                                                                                                                | Purpose                                                         |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| `GET /admin/dashboard`                                                                                                                                         | The four count cards, recent orders, closing batches, low stock |
+| `GET /admin/payments?status=`, `GET /admin/payments/:id`                                                                                                       | Queue (oldest first) and detail with auto-check results         |
+| `POST /admin/payments/:id/approve`, `POST /admin/payments/:id/reject`                                                                                          | `review_payment`                                                |
+| `GET /admin/orders`, `GET /admin/orders/:id`                                                                                                                   | Search, filters, detail                                         |
+| `POST /admin/orders/:id/status`, `POST /admin/orders/:id/cancel`, `POST /admin/orders/:id/reinstate`                                                           |                                                                 |
+| `POST /admin/orders/:id/notes`, `POST /admin/orders/:id/refunds`                                                                                               |                                                                 |
+| `GET/POST /admin/products`, `GET/PATCH /admin/products/:id`, `POST /admin/products/:id/variants`, `PATCH /admin/variants/:id`, `PUT /admin/variants/:id/stock` | Products, versions, stock                                       |
+| `POST /admin/products/:id/image-uploads`, `POST /admin/products/:id/images`, `DELETE /admin/images/:id`                                                        | Signed upload, then the API resizes and stores                  |
+| `PUT /admin/products/:id/pob`                                                                                                                                  | POB description and slots                                       |
+| `GET/POST /admin/batches`, `PATCH /admin/batches/:id`, `POST /admin/batches/:id/arrived`                                                                       | Cut-off, ETA, close or extend, batch arrival                    |
+| `GET/POST/PATCH /admin/artists`, `/admin/categories`                                                                                                           |                                                                 |
 
 ### Owner only
 
@@ -344,16 +346,16 @@ Catalog responses are cached at the CDN (`s-maxage=30, stale-while-revalidate=30
 
 These are the defaults built into this document. Changing one after the migrations exist costs real rework.
 
-| # | Decision | Default here | Alternative |
-| --- | --- | --- | --- |
-| 1 | Mixed cart payment (A8) | One payment per order | One transfer covering several orders — adds a `payment_allocations` table |
-| 2 | Short payments (A1) | Approve for the amount received; order waits for the balance | Reject and ask for a full new transfer (the money already received must then be refunded by hand) |
-| 3 | Database access | Supabase migrations + supabase-js, no Prisma | Prisma — bypasses RLS and needs its own migration flow |
-| 4 | POB in the MVP (B1) | Yes | Phase 2 — drop `pob_offers`, `pob_claims`, `pob_qty` |
-| 5 | Pre-order shipping fee | Paid at checkout | Billed on arrival in PH — the order total changes later and a second payment is required before packing |
-| 6 | Down payments | Not in the MVP; full payment to confirm | Allowed — add `orders.min_payment_centavos` |
-| 7 | Language | TypeScript | JavaScript |
-| 8 | Paid plans (D4, D5) | Vercel Pro and Supabase Pro for production | Free plans — no backups, daily-only cron on Vercel, project pauses when idle |
+| #   | Decision                | Default here                                                 | Alternative                                                                                             |
+| --- | ----------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
+| 1   | Mixed cart payment (A8) | One payment per order                                        | One transfer covering several orders — adds a `payment_allocations` table                               |
+| 2   | Short payments (A1)     | Approve for the amount received; order waits for the balance | Reject and ask for a full new transfer (the money already received must then be refunded by hand)       |
+| 3   | Database access         | Supabase migrations + supabase-js, no Prisma                 | Prisma — bypasses RLS and needs its own migration flow                                                  |
+| 4   | POB in the MVP (B1)     | Yes                                                          | Phase 2 — drop `pob_offers`, `pob_claims`, `pob_qty`                                                    |
+| 5   | Pre-order shipping fee  | Paid at checkout                                             | Billed on arrival in PH — the order total changes later and a second payment is required before packing |
+| 6   | Down payments           | Not in the MVP; full payment to confirm                      | Allowed — add `orders.min_payment_centavos`                                                             |
+| 7   | Language                | TypeScript                                                   | JavaScript                                                                                              |
+| 8   | Paid plans (D4, D5)     | Vercel Pro and Supabase Pro for production                   | Free plans — no backups, daily-only cron on Vercel, project pauses when idle                            |
 
 ## 11. What each later phase takes from this
 

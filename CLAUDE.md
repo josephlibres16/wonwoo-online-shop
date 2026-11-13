@@ -35,13 +35,17 @@ K-pop merch shop for the Philippines: pre-orders and on-hand items, paid by bank
 
 ## Commands
 
-Not set up yet (phase 1). Once they exist, list them here:
+Run from the repo root (Node 22+; npm workspaces `@wonwoo/web`, `@wonwoo/api`, `@wonwoo/shared`):
 
-- Start Supabase locally: `supabase start`
-- Start the API: `docker compose up`
-- Start the frontend: TBD
-- Tests: TBD
-- Lint: TBD
+- Install: `npm install`
+- Start Supabase locally: `supabase start` (prints the URL and keys for the `.env` files)
+- Dev (API with tsx watch on :3001 + web on :5173, `/api` proxied): `npm run dev`
+- Start the API in Docker (builds the tsup bundle first): `npm run docker:up`
+- Health check: `GET http://localhost:3001/api/v1/health`
+- Build: `npm run build` · Typecheck: `npm run typecheck`
+- Lint: `npm run lint` · Format: `npm run format` (check only: `npm run format:check`)
+- Tests: TBD (phase 12)
+- Env files: copy each `.env.example` (`apps/api`, `apps/web`) to `.env`; never commit `.env`.
 
 ## Rules
 
