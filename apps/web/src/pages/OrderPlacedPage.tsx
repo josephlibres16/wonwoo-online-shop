@@ -138,14 +138,14 @@ function OrderCard({ order, several }: { order: PlacedOrder; several: boolean })
         {/* The receipt upload page is phase 7; the link is final. */}
         <ButtonLink
           to={`/account/orders/${order.orderNumber}?upload=1`}
-          className="flex-1 sm:flex-none"
+          className="grow whitespace-nowrap sm:grow-0"
         >
           Upload receipt
         </ButtonLink>
         <ButtonLink
           to={`/account/orders/${order.orderNumber}`}
           variant="secondary"
-          className="flex-1 sm:flex-none"
+          className="grow whitespace-nowrap sm:grow-0"
         >
           View order
         </ButtonLink>
@@ -196,7 +196,7 @@ export function OrderPlacedPage() {
         </p>
       </div>
 
-      <div className="mt-6 grid items-start gap-6 lg:grid-cols-[1fr_380px]">
+      <div className="mt-6 grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
         <div className="space-y-4">
           {orders.map((order) => (
             <OrderCard key={order.id} order={order} several={several} />

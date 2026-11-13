@@ -20,9 +20,11 @@ export function issueText(line: CartLine, issue: CartIssue): { text: string; blo
       return {
         text:
           `Limit ${line.perCustomerLimit} per customer` +
-          (line.alreadyOrdered > 0
-            ? `: you have already ordered ${line.alreadyOrdered}, so you can add ${left} more.`
-            : '. Lower the quantity to continue.'),
+          (line.alreadyOrdered === 0
+            ? '. Lower the quantity to continue.'
+            : left === 0
+              ? `: you have already ordered ${line.alreadyOrdered}. Remove it to continue.`
+              : `: you have already ordered ${line.alreadyOrdered}, so you can order ${left} more.`),
         blocking: true,
       };
     }

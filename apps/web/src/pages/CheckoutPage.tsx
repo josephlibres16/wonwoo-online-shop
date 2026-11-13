@@ -331,7 +331,7 @@ export function CheckoutPage() {
       <form
         onSubmit={submit}
         noValidate
-        className="mt-6 grid items-start gap-6 lg:grid-cols-[1fr_400px]"
+        className="mt-6 grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_400px]"
       >
         <div className="space-y-6">
           <Card>

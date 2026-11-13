@@ -51,7 +51,7 @@ export function CartPage() {
           ` · checks out as ${view.groups.length} orders, each shipped and paid separately`}
       </p>
 
-      <div className="mt-6 grid items-start gap-6 lg:grid-cols-[1fr_360px]">
+      <div className="mt-6 grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
         <div className="space-y-4">
           {view.groups.map((group) => {
             const { title, subtitle } = groupTitle(group);
