@@ -1,12 +1,13 @@
 import { healthResponseSchema, type HealthResponse } from '@wonwoo/shared';
 import { supabase } from './supabase';
 
-/** An error response from the API: `{ error: { code, message } }`. */
+/** An error response from the API: `{ error: { code, message, details? } }`. */
 export class ApiError extends Error {
   constructor(
     public readonly status: number,
     public readonly code: string,
     message: string,
+    public readonly details?: unknown,
   ) {
     super(message);
   }
@@ -23,15 +24,31 @@ export async function apiFetch(path: string, init: RequestInit = {}): Promise<un
   const res = await fetch(`/api/v1${path}`, { ...init, headers });
   if (!res.ok) {
     const body = (await res.json().catch(() => null)) as {
-      error?: { code?: string; message?: string };
+      error?: { code?: string; message?: string; details?: unknown };
     } | null;
     throw new ApiError(
       res.status,
       body?.error?.code ?? 'http_error',
       body?.error?.message ?? `API ${res.status}`,
+      body?.error?.details,
     );
   }
+  if (res.status === 204) return null;
   return res.json();
+}
+
+/** JSON body helper: `apiSend('POST', '/cart/items', { … })`. */
+export function apiSend(
+  method: 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+  path: string,
+  body?: unknown,
+  headers?: Record<string, string>,
+): Promise<unknown> {
+  return apiFetch(path, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
 }
 
 export async function getHealth(): Promise<HealthResponse> {

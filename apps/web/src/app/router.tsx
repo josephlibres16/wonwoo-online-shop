@@ -5,10 +5,13 @@ import { AccountPage } from '../pages/AccountPage';
 import { AdminPage } from '../pages/AdminPage';
 import { CatalogPage, SearchPage } from '../pages/CatalogPage';
 import { AuthCallbackPage } from '../pages/AuthCallbackPage';
+import { CartPage } from '../pages/CartPage';
+import { CheckoutPage } from '../pages/CheckoutPage';
 import { ForgotPasswordPage } from '../pages/ForgotPasswordPage';
 import { HomePage } from '../pages/HomePage';
 import { LoginPage } from '../pages/LoginPage';
 import { NotFoundPage } from '../pages/NotFoundPage';
+import { OrderPlacedPage } from '../pages/OrderPlacedPage';
 import { ProductPage } from '../pages/ProductPage';
 import { ResetPasswordPage } from '../pages/ResetPasswordPage';
 import { SignUpPage } from '../pages/SignUpPage';
@@ -20,6 +23,23 @@ const shopRoutes: RouteObject[] = [
   { path: '/catalog', element: <CatalogPage /> },
   { path: '/search', element: <SearchPage /> },
   { path: '/products/:slug', element: <ProductPage /> },
+  { path: '/cart', element: <CartPage /> },
+  {
+    path: '/checkout',
+    element: (
+      <RequireAuth>
+        <CheckoutPage />
+      </RequireAuth>
+    ),
+  },
+  {
+    path: '/checkout/done/:checkoutId',
+    element: (
+      <RequireAuth>
+        <OrderPlacedPage />
+      </RequireAuth>
+    ),
+  },
   { path: '/login', element: <LoginPage /> },
   { path: '/signup', element: <SignUpPage /> },
   { path: '/forgot-password', element: <ForgotPasswordPage /> },

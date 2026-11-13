@@ -15,6 +15,7 @@ import {
   useToast,
   type ProductBadgeKind,
 } from '../components/ui';
+import { useCart } from '../features/cart/context';
 import { ApiError } from '../lib/api';
 import { getProduct } from '../lib/catalog';
 import { useAsync } from '../lib/useAsync';
@@ -282,6 +283,27 @@ function ProductView({ product }: { product: ProductDetail }) {
     product.variants.find((v) => v.availability !== 'sold_out') ?? product.variants[0];
   const [variantId, setVariantId] = useState(firstAvailable?.id ?? '');
   const [qty, setQty] = useState(1);
+  const cart = useCart();
+  const [adding, setAdding] = useState(false);
+  // Units of this product already in the cart (all versions), shown under the button.
+  const inCart = (cart.view?.lines ?? [])
+    .filter((l) => l.productId === product.id)
+    .reduce((sum, l) => sum + l.qty, 0);
+
+  async function addToCart() {
+    if (!variant) return;
+    setAdding(true);
+    try {
+      await cart.add(variant.id, qty);
+      toast(
+        `Added to cart: ${product.name}${product.variants.length > 1 ? ` (${variant.name})` : ''}`,
+      );
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not add to cart', 'error');
+    } finally {
+      setAdding(false);
+    }
+  }
   const variant = product.variants.find((v) => v.id === variantId);
   const orderable = product.state === 'open' && !!variant && variant.availability !== 'sold_out';
   const max = Math.min(product.perCustomerLimit ?? 99, 99);
@@ -425,9 +447,8 @@ function ProductView({ product }: { product: ProductDetail }) {
               size="lg"
               className="min-w-48 flex-1"
               disabled={!orderable}
-              onClick={() =>
-                toast('Cart opens in the next update. Your selection was not saved.', 'info')
-              }
+              busy={adding}
+              onClick={addToCart}
             >
               {label}
             </Button>
@@ -435,6 +456,14 @@ function ProductView({ product }: { product: ProductDetail }) {
           {product.perCustomerLimit && (
             <p className="-mt-2 text-sm text-muted">
               Limit {product.perCustomerLimit} per customer
+            </p>
+          )}
+          {inCart > 0 && (
+            <p className="-mt-2 text-sm">
+              <span className="font-semibold text-ok">{inCart} in your cart.</span>{' '}
+              <Link to="/cart" className="font-bold text-primary hover:underline">
+                View cart
+              </Link>
             </p>
           )}
 

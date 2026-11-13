@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../features/auth/context';
+import { useCart } from '../../features/cart/context';
 import { Icon, type IconName } from '../ui';
 import { SearchBox } from './SearchBox';
 
@@ -31,15 +32,14 @@ function HeaderAction({
 
 /** Pink header: logo, search, account and cart. Wishlist arrives in phase 2 of the product. */
 export function Header({
-  cartCount = 0,
   onToggleMenu,
   menuOpen,
 }: {
-  cartCount?: number;
   onToggleMenu: () => void;
   menuOpen: boolean;
 }) {
   const { status, profile } = useAuth();
+  const { count: cartCount } = useCart();
   const account =
     status === 'signedIn'
       ? { to: '/account', label: profile?.full_name?.split(' ')[0] ?? 'Account' }
