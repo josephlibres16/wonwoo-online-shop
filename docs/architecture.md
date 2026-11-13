@@ -274,6 +274,14 @@ Other protections at the database level:
 - **Audit of admin edits:** a trigger on every staff-edited table writes `audit_log` (actor = the row's `updated_by`, before and after values). Money and stock functions write their own audit rows. A second trigger blocks hard deletes on those tables.
 - **Privacy:** account deletion anonymises the profile and addresses and removes the login; orders and payments are kept without personal details.
 
+**Phase 3 implementation notes.**
+
+- Sign-up goes browser → Supabase Auth with `full_name`, `mobile` and `consent` as user metadata; `private.handle_new_user()` stores them (`consent_at` only for a literal `true`) and always creates a `customer`. Email verification is required, also locally (mails in Mailpit, http://127.0.0.1:54324). Passwords: 8+ characters, letters and digits.
+- The API's `authenticate` middleware verifies the token with `auth.getClaims()` (local verification against the project's signing keys), refuses the anon key, then loads the caller's profile on **every request** with the caller's own client. A demoted, blocked or deleted account loses access on its next request. `requireRole('staff' | 'owner')` refuses blocked staff, matching `private.is_staff()`; `requireNotBlocked` is for checkout and uploads.
+- `PATCH /me` is a plain update through the service client (not a stock or money change), limited by a strict zod schema to `full_name` and `mobile`; any other key is a 400. It sets `updated_by`, so the audit trigger credits the customer.
+- Redirect URLs are allow-listed in Auth settings (`additional_redirect_urls` locally; the Auth dashboard in production). A link whose `redirect_to` is not on the list falls back to the site URL. **Phase 14:** add the production `/auth/callback` and `/reset-password` URLs.
+- Not in phase 3: CAPTCHA on sign-up (phase 14, needs keys), the SMTP provider (phases 11 and 14), account settings / change email / delete account (phase 10), staff invites and role changes (phase 9). The first owner is created by hand: `docs/owner-bootstrap.md`.
+
 ## 8. Files
 
 | Bucket     | Access                                                                                                           | Contents                                                    |

@@ -69,7 +69,8 @@ export function requireRole(minimum: 'staff' | 'owner'): RequestHandler {
   return (req, _res, next) => {
     const auth = getAuth(req);
     const allowed = minimum === 'owner' ? auth.role === 'owner' : auth.role !== 'customer';
-    if (!allowed || auth.isBlocked) throw new HttpError(403, 'forbidden', 'You do not have access to this');
+    if (!allowed || auth.isBlocked)
+      throw new HttpError(403, 'forbidden', 'You do not have access to this');
     next();
   };
 }
