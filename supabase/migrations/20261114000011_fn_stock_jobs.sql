@@ -60,18 +60,48 @@ set search_path = ''
 as $$
 declare
   v_order public.orders;
+  v_ids uuid[];
   v_count integer := 0;
 begin
+  -- 1. Lock the batch of orders (orders before stock, per the lock order).
+  select array_agg(s.id) into v_ids
+    from (
+      select o.id
+        from public.orders o
+       where o.status in ('awaiting_payment', 'receipt_rejected')
+         and o.payment_due_at < now()
+         and o.paid_centavos = 0
+         and not exists (select 1 from public.payments p where p.order_id = o.id and p.status = 'pending')
+       order by o.payment_due_at
+       limit p_limit
+         for update of o skip locked
+    ) s;
+  if v_ids is null then
+    return 0;
+  end if;
+
+  -- 2. Lock every stock row, then every POB row, the whole batch needs, each in id order. Locking
+  -- per order instead would interleave ids across orders and can deadlock with place_order.
+  perform 1
+     from public.variant_stock vs
+    where vs.variant_id in (
+      select h.variant_id from public.stock_holds h
+        join public.order_items oi on oi.id = h.order_item_id
+       where oi.order_id = any (v_ids) and h.status <> 'released')
+    order by vs.variant_id
+      for update;
+  perform 1
+     from public.pob_offers po
+    where po.id in (
+      select c.pob_offer_id from public.pob_claims c
+        join public.order_items oi on oi.id = c.order_item_id
+       where oi.order_id = any (v_ids) and c.status = 'held')
+    order by po.id
+      for update;
+
+  -- 3. Cancel each (release_order_holds re-locks rows this transaction already holds).
   for v_order in
-    select o.*
-      from public.orders o
-     where o.status in ('awaiting_payment', 'receipt_rejected')
-       and o.payment_due_at < now()
-       and o.paid_centavos = 0
-       and not exists (select 1 from public.payments p where p.order_id = o.id and p.status = 'pending')
-     order by o.payment_due_at
-     limit p_limit
-       for update of o skip locked
+    select o.* from public.orders o where o.id = any (v_ids) order by o.payment_due_at
   loop
     -- Re-check after the lock (a concurrent transaction may have changed the order).
     if v_order.status in ('awaiting_payment', 'receipt_rejected')

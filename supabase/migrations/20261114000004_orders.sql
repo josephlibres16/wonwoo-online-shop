@@ -9,6 +9,33 @@ create table public.cart_items (
   primary key (user_id, variant_id)
 );
 
+-- Any cart write takes the same per-customer lock as place_order, so a cart cannot change while a
+-- checkout is reading it (otherwise an order line could exceed what was reserved).
+create function private.cart_customer_lock()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+declare
+  v_user uuid;
+begin
+  if tg_op = 'DELETE' then
+    v_user := old.user_id;
+  else
+    v_user := new.user_id;
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended('customer:' || v_user::text, 0));
+  if tg_op = 'DELETE' then
+    return old;
+  end if;
+  return new;
+end;
+$$;
+
+create trigger cart_items_customer_lock
+  before insert or update or delete on public.cart_items
+  for each row execute function private.cart_customer_lock();
+
 create table public.checkouts (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references public.profiles (id),
@@ -51,6 +78,8 @@ create table public.orders (
   tracking_number text,
   customer_note text check (customer_note is null or length(customer_note) <= 1000),
   cancel_reason text,
+  -- true when the system cancelled it for non-payment: only those take a late receipt (A6).
+  cancelled_unpaid boolean not null default false,
   placed_at timestamptz not null default now(),
   paid_at timestamptz,
   shipped_at timestamptz,
@@ -62,7 +91,13 @@ create table public.orders (
   constraint orders_total_sum check (
     total_centavos = subtotal_centavos + shipping_fee_centavos + packaging_fee_centavos
   ),
-  constraint orders_preorder_batch check (kind = 'onhand' or batch_id is not null)
+  constraint orders_preorder_batch check (kind = 'onhand' or batch_id is not null),
+  constraint orders_refund_le_paid check (refunded_centavos <= paid_centavos),
+  -- Invariant 6 as a constraint: a paid state requires full payment.
+  constraint orders_paid_state_fully_paid check (
+    status not in ('processing', 'arrived_ph', 'packed', 'shipped', 'delivered')
+    or paid_centavos >= total_centavos
+  )
 );
 create index orders_user_idx on public.orders (user_id, placed_at desc);
 create index orders_checkout_idx on public.orders (checkout_id);

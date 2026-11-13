@@ -69,6 +69,9 @@ begin
   if p_storage_path is null or p_storage_path not like p_order_id::text || '/%' then
     perform private.fail('INVALID_RECEIPT', 'Receipt upload not found for this order');
   end if;
+  if exists (select 1 from public.receipts where storage_path = p_storage_path) then
+    perform private.fail('RECEIPT_ALREADY_USED', 'This upload has already been submitted');
+  end if;
 
   select * into v_bank from public.bank_accounts where id = p_bank_account_id and is_active;
   if not found then
@@ -81,6 +84,9 @@ begin
   if v_order.status = 'refunded' then
     perform private.fail('ORDER_CLOSED', 'This order has been refunded');
   elsif v_order.status = 'cancelled' then
+    if not v_order.cancelled_unpaid then
+      perform private.fail('ORDER_CANCELLED', 'This order was cancelled and cannot take a payment');
+    end if;
     if v_order.paid_centavos > 0 or v_order.cancelled_at < now() - make_interval(days => v_late_days) then
       perform private.fail('LATE_WINDOW_PASSED', 'This order was cancelled and can no longer take a payment');
     end if;
@@ -334,6 +340,11 @@ begin
   end if;
   if nullif(btrim(p_method), '') is null or nullif(btrim(p_reason), '') is null then
     perform private.fail('INVALID_REFUND', 'Method and reason are required');
+  end if;
+  -- Refunds only on paid or cancelled orders: refunding part of an unpaid order's money would let a
+  -- later payment push it to processing with less money actually kept. Cancel it first.
+  if v_order.status not in ('processing', 'arrived_ph', 'packed', 'shipped', 'delivered', 'cancelled', 'refunded') then
+    perform private.fail('REFUND_NOT_ALLOWED', 'Cancel the order before refunding a part payment');
   end if;
 
   v_refunded := v_order.refunded_centavos + p_amount_centavos;

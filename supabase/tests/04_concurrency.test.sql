@@ -123,6 +123,47 @@ select is(
   0::bigint,
   'invariant 7: after approval racing auto-cancel, each order is processing or (late) cancelled — never both');
 
+-- Cart edits racing a checkout (the cart lock) -------------------------------------------------
+select public.set_stock(:'racestaff', pg_temp.variant('ONHAND-' || :'run'), 1000);
+select public.set_stock(:'racestaff', pg_temp.variant('LAST-' || :'run'), 1000);
+select pg_temp.new_user('editor') as editor \gset
+select pg_temp.add_to_cart(:'editor', 'ONHAND-' || :'run', 1);
+select pg_temp.race(array[
+  format('select public.place_order(%L, %L, %L::jsonb, %L, null)', :'editor', gen_random_uuid(),
+         pg_temp.address(), pg_temp.courier(:'run')),
+  format('update public.cart_items set qty = 5 where user_id = %L', :'editor'),
+  format('insert into public.cart_items (user_id, variant_id, qty) values (%L, %L, 2)
+          on conflict (user_id, variant_id) do update set qty = 2', :'editor', pg_temp.variant('LAST-' || :'run'))
+]);
+select is(pg_temp.inv1_violations(), 0::bigint,
+  'cart edits racing a checkout never create an order line larger than its hold');
+
+-- Auto-cancel of multi-variant orders racing new checkouts of the same variants (no deadlock) ----
+create temp table multi_old as
+select pg_temp.new_user('multiold' || g) as user_id from generate_series(1, 10) g;
+select pg_temp.add_to_cart(user_id, 'ONHAND-' || :'run', 1), pg_temp.add_to_cart(user_id, 'LAST-' || :'run', 1)
+  from multi_old;
+select pg_temp.place(user_id, :'run') from multi_old;
+update public.orders set payment_due_at = now() - interval '1 second'
+ where user_id in (select user_id from multi_old);
+
+create temp table multi_new as
+select pg_temp.new_user('multinew' || g) as user_id from generate_series(1, 10) g;
+select pg_temp.add_to_cart(user_id, 'LAST-' || :'run', 1), pg_temp.add_to_cart(user_id, 'ONHAND-' || :'run', 1)
+  from multi_new;
+
+select pg_temp.race(
+  array['select public.expire_unpaid_orders()::text']
+  || array_agg(format('select public.place_order(%L, %L, %L::jsonb, %L, null)',
+                      user_id, gen_random_uuid(), pg_temp.address(), pg_temp.courier(:'run')))
+  || array['select public.expire_unpaid_orders()::text'])
+from multi_new;
+
+select is((select count(*) from public.orders where user_id in (select user_id from multi_new)), 10::bigint,
+  'every checkout racing auto-cancel succeeded (no deadlock)');
+select is((select count(*) from public.orders where user_id in (select user_id from multi_old) and status <> 'cancelled'),
+  0::bigint, 'every overdue multi-variant order was cancelled');
+
 -- All invariants after the races ---------------------------------------------------------------
 select is(pg_temp.inv1_violations(), 0::bigint, 'invariant 1 holds after the races');
 select is(pg_temp.inv2_violations(), 0::bigint, 'invariant 2 holds after the races');

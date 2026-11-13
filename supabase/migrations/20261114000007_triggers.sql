@@ -34,7 +34,8 @@ end;
 $$;
 
 -- audit of staff-edited tables -----------------------------------------------------------------
--- Actor = the row's updated_by (the API sets it on every write). Columns that only change as a side
+-- Actor = the row's updated_by. The API MUST set updated_by on every staff write, or the change is
+-- credited to the previous editor. Columns that only change as a side
 -- effect (search vector, availability, reserved/claimed counters — the transaction functions write
 -- their own audit rows for those) are ignored, so a side-effect-only update logs nothing.
 create function private.audit_row_change()
@@ -62,7 +63,9 @@ begin
   end if;
 
   v_row := coalesce(v_after, v_before);
-  v_actor := nullif(coalesce(v_after ->> 'updated_by', v_before ->> 'updated_by'), '')::uuid;
+  -- order_notes has author_id instead of updated_by.
+  v_actor := nullif(coalesce(v_after ->> 'updated_by', v_before ->> 'updated_by',
+                             v_after ->> 'author_id', v_before ->> 'author_id'), '')::uuid;
 
   insert into public.audit_log (actor_id, actor_role, action, entity, entity_id, before, after)
   values (
@@ -85,7 +88,7 @@ begin
   foreach t in array array[
     'profiles', 'artists', 'categories', 'preorder_batches', 'products', 'product_images',
     'product_variants', 'variant_stock', 'pob_offers', 'couriers', 'bank_accounts',
-    'settings', 'banners', 'pages'
+    'settings', 'banners', 'pages', 'order_notes'
   ]
   loop
     execute format(

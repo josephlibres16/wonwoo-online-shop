@@ -121,6 +121,10 @@ delete from public.cart_items where user_id = :'c3';
 
 select is(pg_temp.error_code(format('select pg_temp.place(%L, %L)', :'c3', :'run')), 'CART_EMPTY',
   'empty cart is refused');
+select is(pg_temp.error_code(format('select pg_temp.place(%L, %L, %L)', :'c3', :'run', 'short')),
+  'INVALID_IDEMPOTENCY_KEY', 'a too-short idempotency key is refused with a clear code');
+select is(pg_temp.error_code(format('update public.orders set status = %L where id = (select id from public.orders where user_id = %L limit 1)', 'processing', :'c2')),
+  '23514', 'the database refuses a paid status on an unpaid order');
 
 -- Cancel ---------------------------------------------------------------------------------------
 select oi.order_id as c1_pre from public.order_items oi join public.orders o on o.id = oi.order_id

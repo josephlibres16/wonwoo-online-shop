@@ -109,7 +109,8 @@ select is(pg_temp.inv1_violations(), 0::bigint, 'reinstate re-holds stock consis
 select public.review_payment(:'staff', :'p5', 'approve', 112000);
 select is((select status::text from public.orders where id = :'o5'), 'processing', 'late payment approved -> processing');
 
-update public.orders set status = 'cancelled', cancelled_at = now() - interval '8 days' where id = :'o4';
+update public.orders set status = 'cancelled', cancelled_unpaid = true, cancelled_at = now() - interval '8 days'
+ where id = :'o4';
 select is(pg_temp.error_code(format('select pg_temp.pay(%L, %L, 1000, %L, %L)', :'staffbuyer', :'o4', 'LATE', :'run')),
   'LATE_WINDOW_PASSED', 'no uploads after the late-upload window');
 
@@ -152,6 +153,66 @@ select is(pg_temp.error_code(format('select public.mark_batch_arrived(%L, %L)', 
 update public.preorder_batches set status = 'closed' where id = :'batch';
 select is((public.mark_batch_arrived(:'staff', :'batch') ->> 'orders_moved')::int, 1, 'batch arrival moves its paid orders');
 select is((select status::text from public.orders where id = :'o6'), 'arrived_ph', 'order is arrived_ph');
+
+-- Late payment approved on a cancelled order, then reinstated straight to processing -----------
+select pg_temp.add_to_cart(:'c3', 'ONHAND-' || :'run', 1);
+select pg_temp.place(:'c3', :'run') -> 'orders' -> 0 ->> 'id' as o7 \gset
+update public.orders set payment_due_at = now() - interval '1 minute' where id = :'o7';
+select public.expire_unpaid_orders();
+select pg_temp.pay(:'c3', :'o7', 112000, 'REF-7-' || :'run', :'run') as p7 \gset
+select public.review_payment(:'staff', :'p7', 'approve', 112000);
+select is((select status::text from public.orders where id = :'o7'), 'cancelled',
+  'approving a late payment records the money but does not revive the order');
+select public.reinstate_order(:'staff', :'o7');
+select is((select status::text from public.orders where id = :'o7'), 'processing', 'reinstating a fully paid order -> processing');
+select is((select count(*) from public.stock_holds h join public.order_items oi on oi.id = h.order_item_id
+            where oi.order_id = :'o7' and h.status = 'committed'), 1::bigint, 'its holds are re-taken and committed');
+
+-- Reinstate fails when the stock is gone -------------------------------------------------------
+select public.set_stock(:'staff', pg_temp.variant('LAST-' || :'run'), 2);
+select pg_temp.add_to_cart(:'c3', 'LAST-' || :'run', 1);
+select pg_temp.place(:'c3', :'run') -> 'orders' -> 0 ->> 'id' as o8 \gset
+update public.orders set payment_due_at = now() - interval '1 minute' where id = :'o8';
+select public.expire_unpaid_orders();
+select pg_temp.add_to_cart(:'c1', 'LAST-' || :'run', 1);
+select pg_temp.place(:'c1', :'run');
+select pg_temp.pay(:'c3', :'o8', 62000, 'REF-8-' || :'run', :'run');
+select is(pg_temp.error_code(format('select public.reinstate_order(%L, %L)', :'staff', :'o8')), 'SOLD_OUT',
+  'reinstate is refused when the stock was sold to someone else');
+
+-- Reinstate re-checks the per-customer limit; cancelled orders don't count toward it ------------
+update public.preorder_batches set status = 'open', arrived_at = null where id = :'batch';
+select pg_temp.add_to_cart(:'c3', 'PRE-' || :'run', 2);
+select pg_temp.place(:'c3', :'run') -> 'orders' -> 0 ->> 'id' as o9 \gset
+update public.orders set payment_due_at = now() - interval '1 minute' where id = :'o9';
+select public.expire_unpaid_orders();
+select pg_temp.add_to_cart(:'c3', 'PRE-' || :'run', 2);
+select pg_temp.place(:'c3', :'run') -> 'orders' -> 0 ->> 'id' as o10 \gset
+select ok(:'o10' is not null, 'a cancelled order does not count toward the per-customer limit');
+select pg_temp.pay(:'c3', :'o9', 172000, 'REF-9-' || :'run', :'run');
+select is(pg_temp.error_code(format('select public.reinstate_order(%L, %L)', :'staff', :'o9')), 'LIMIT_EXCEEDED',
+  'reinstate is refused when it would break the per-customer limit');
+
+-- Only orders cancelled for non-payment take a late receipt (A6) ---------------------------------
+select public.cancel_order(:'c3', :'o10', null);
+select is(pg_temp.error_code(format('select pg_temp.pay(%L, %L, 1000, %L, %L)', :'c3', :'o10', 'X', :'run')),
+  'ORDER_CANCELLED', 'a customer-cancelled order cannot take a payment');
+
+-- Refunds only on paid or cancelled orders -----------------------------------------------------
+select pg_temp.add_to_cart(:'c1', 'ONHAND-' || :'run', 1);
+select pg_temp.place(:'c1', :'run') -> 'orders' -> 0 ->> 'id' as o11 \gset
+select pg_temp.pay(:'c1', :'o11', 50000, 'REF-11-' || :'run', :'run') as p11 \gset
+select public.review_payment(:'staff', :'p11', 'approve', 50000);
+select is(pg_temp.error_code(format('select public.record_refund(%L, %L, 10000, %L, null, %L)', :'staff', :'o11', 'GCash', 'x')),
+  'REFUND_NOT_ALLOWED', 'a part-paid open order cannot be refunded without cancelling it');
+
+-- One upload, one payment ----------------------------------------------------------------------
+select public.submit_payment(:'c1', :'o1', 1000, 'DUP-' || :'run', current_date, pg_temp.bank(:'run'),
+                             :'o1' || '/fixed.png', 'image/png', 1000, repeat('b', 64));
+select is(pg_temp.error_code(format(
+  'select public.submit_payment(%L, %L, 1000, %L, current_date, %L, %L, %L, 1000, %L)',
+  :'c1', :'o1', 'DUP2', pg_temp.bank(:'run'), :'o1' || '/fixed.png', 'image/png', repeat('c', 64))),
+  'RECEIPT_ALREADY_USED', 'the same upload cannot be submitted twice');
 
 -- Invariants -----------------------------------------------------------------------------------
 select is(pg_temp.inv1_violations(), 0::bigint, 'invariant 1 holds');

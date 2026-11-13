@@ -269,6 +269,9 @@ begin
   if p_user_id is null then
     perform private.fail('UNAUTHENTICATED', 'Not signed in');
   end if;
+  if p_idempotency_key is null or length(p_idempotency_key) not between 8 and 200 then
+    perform private.fail('INVALID_IDEMPOTENCY_KEY', 'Idempotency key must be 8 to 200 characters');
+  end if;
 
   -- 1. Serialise this customer's checkouts (makes the per-customer limit airtight).
   perform private.customer_lock(p_user_id);
@@ -411,21 +414,14 @@ begin
      where c.user_id = p_user_id
      order by 1, 2
   loop
-    select sum(c.qty * v.price_centavos)::integer into v_subtotal
-      from public.cart_items c
-      join public.product_variants v on v.id = c.variant_id
-      join public.products p on p.id = v.product_id
-     where c.user_id = p_user_id
-       and p.type = v_group.type
-       and (case when p.type = 'preorder' then p.batch_id end) is not distinct from v_group.batch_id;
-
+    -- Subtotal is set from the inserted line snapshots below, so it always equals their sum.
     insert into public.orders (
       user_id, checkout_id, kind, batch_id, status,
       subtotal_centavos, shipping_fee_centavos, packaging_fee_centavos, total_centavos,
       payment_due_at, shipping_address, courier_id, courier_name, customer_note, updated_by
     ) values (
       p_user_id, v_checkout_id, v_group.type, v_group.batch_id, 'awaiting_payment',
-      v_subtotal, v_courier.fee_centavos, v_packaging, v_subtotal + v_courier.fee_centavos + v_packaging,
+      0, v_courier.fee_centavos, v_packaging, v_courier.fee_centavos + v_packaging,
       v_due, p_address, v_courier.id, v_courier.name, nullif(btrim(p_note), ''), p_user_id
     )
     returning id into v_order_id;
@@ -465,6 +461,13 @@ begin
       end if;
     end loop;
 
+    select sum(oi.qty * oi.unit_price_centavos)::integer into v_subtotal
+      from public.order_items oi where oi.order_id = v_order_id;
+    update public.orders
+       set subtotal_centavos = v_subtotal,
+           total_centavos = v_subtotal + shipping_fee_centavos + packaging_fee_centavos
+     where id = v_order_id;
+
     perform private.log_event(v_order_id, null, 'awaiting_payment', p_user_id, 'Order placed');
     perform private.queue_email(
       v_profile.email, 'order_placed',
@@ -495,6 +498,7 @@ begin
      set status = 'cancelled',
          cancelled_at = now(),
          cancel_reason = p_reason,
+         cancelled_unpaid = (p_actor_id is null),
          payment_due_at = null,
          updated_by = p_actor_id
    where id = p_order.id
@@ -709,8 +713,10 @@ begin
 end;
 $$;
 
--- reinstate_order (A6): a cancelled, unpaid order with a late receipt waiting goes back to
--- under_review, but only if its stock can be held again. POB slots are re-claimed where they remain.
+-- reinstate_order (A6): a cancelled order that has a late receipt waiting, or money already
+-- approved on it, comes back if its stock can be held again and the customer's limit still allows
+-- it. POB slots are re-claimed where they remain. New status: processing when fully paid,
+-- under_review when a receipt is pending, otherwise awaiting_payment with a fresh deadline.
 create function public.reinstate_order(p_staff_id uuid, p_order_id uuid, p_note text default null)
 returns jsonb
 language plpgsql
@@ -723,19 +729,48 @@ declare
   v_line record;
   v_remaining integer;
   v_give integer;
+  v_user uuid;
+  v_pending boolean;
+  v_to public.order_status;
 begin
   perform private.require_staff(p_staff_id);
 
-  select * into v_order from public.orders where id = p_order_id for update;
+  -- Lock order: customer lock, then the order row.
+  select o.user_id into v_user from public.orders o where o.id = p_order_id;
   if not found then
     perform private.fail('NOT_FOUND', 'Order not found');
   end if;
-  if v_order.status <> 'cancelled' or v_order.paid_centavos > 0 then
-    perform private.fail('INVALID_TRANSITION', 'Only a cancelled, unpaid order can be reinstated');
+  perform private.customer_lock(v_user);
+
+  select * into v_order from public.orders where id = p_order_id for update;
+  v_pending := exists (select 1 from public.payments where order_id = v_order.id and status = 'pending');
+  if v_order.status <> 'cancelled' or v_order.refunded_centavos > 0 then
+    perform private.fail('INVALID_TRANSITION', 'Only a cancelled, unrefunded order can be reinstated');
   end if;
-  if not exists (select 1 from public.payments where order_id = v_order.id and status = 'pending') then
-    perform private.fail('NO_PENDING_PAYMENT', 'Reinstate only when a late receipt is waiting for review');
+  if not v_pending and v_order.paid_centavos = 0 then
+    perform private.fail('NO_PENDING_PAYMENT', 'Reinstate only when a late payment has arrived');
   end if;
+
+  -- Per-customer limit (A9): the customer may have ordered more since this was cancelled.
+  for v_line in
+    select p.id, p.name, p.per_customer_limit, sum(oi.qty)::integer as qty
+      from public.order_items oi
+      join public.products p on p.id = oi.product_id
+     where oi.order_id = v_order.id and p.per_customer_limit is not null
+     group by p.id, p.name, p.per_customer_limit
+  loop
+    if v_line.qty + (
+         select coalesce(sum(oi2.qty), 0)::integer
+           from public.order_items oi2
+           join public.orders o2 on o2.id = oi2.order_id
+          where o2.user_id = v_order.user_id and oi2.product_id = v_line.id
+            and o2.id <> v_order.id and o2.status not in ('cancelled', 'refunded')
+       ) > v_line.per_customer_limit then
+      perform private.fail('LIMIT_EXCEEDED',
+        format('Reinstating would put the customer over the limit for %s', v_line.name),
+        jsonb_build_object('product_id', v_line.id, 'limit', v_line.per_customer_limit));
+    end if;
+  end loop;
 
   -- Lock stock rows in variant_id order, then POB offers in id order.
   perform 1
@@ -786,16 +821,29 @@ begin
     update public.order_items set pob_qty = v_give where id = v_line.item_id;
   end loop;
 
+  v_to := case
+    when v_order.paid_centavos >= v_order.total_centavos then 'processing'
+    when v_pending then 'under_review'
+    else 'awaiting_payment'
+  end;
+  if v_to = 'processing' then
+    -- private.commit_order_holds is defined in the next migration (resolved at call time).
+    perform private.commit_order_holds(v_order.id);
+  end if;
+
   update public.orders
-     set status = 'under_review',
+     set status = v_to,
          cancelled_at = null,
          cancel_reason = null,
-         payment_due_at = null,
+         cancelled_unpaid = false,
+         paid_at = case when v_to = 'processing' then coalesce(paid_at, now()) else paid_at end,
+         payment_due_at = case when v_to = 'awaiting_payment'
+           then now() + make_interval(hours => private.setting_int('payment_deadline_hours', 24)) end,
          updated_by = p_staff_id
    where id = v_order.id
   returning * into v_after;
 
-  perform private.log_event(v_order.id, 'cancelled', 'under_review', p_staff_id,
+  perform private.log_event(v_order.id, 'cancelled', v_to, p_staff_id,
                             coalesce(nullif(btrim(p_note), ''), 'Order reinstated after a late payment'));
   perform private.audit(p_staff_id, 'order.reinstate', 'orders', v_order.id::text,
                         private.order_json(v_order), private.order_json(v_after));
