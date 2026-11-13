@@ -1,6 +1,7 @@
 import express from 'express';
 import { errorHandler, notFound } from './middleware/errorHandler.js';
 import { adminRouter } from './modules/admin/routes.js';
+import { catalogRouter } from './modules/catalog/routes.js';
 import { healthRouter } from './modules/health/routes.js';
 import { meRouter } from './modules/me/routes.js';
 
@@ -12,6 +13,7 @@ export function createApp() {
   app.use(express.json({ limit: '100kb' }));
 
   app.use('/api/v1', healthRouter);
+  app.use('/api/v1', catalogRouter);
   app.use('/api/v1', meRouter);
   app.use('/api/v1', adminRouter);
 
