@@ -6,3 +6,4 @@ package-lock.json
 docs/design
 supabase/.temp
 supabase/.branches
+apps/api/src/lib/psgc/psgc.json

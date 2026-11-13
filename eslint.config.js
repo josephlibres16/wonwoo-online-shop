@@ -22,7 +22,7 @@ export default tseslint.config(
     rules: reactHooks.configs.recommended.rules,
   },
   {
-    files: ['apps/api/**/*.ts', '*.config.{js,ts}', '**/*.config.{js,ts}'],
+    files: ['apps/api/**/*.ts', 'scripts/**/*.mjs', '*.config.{js,ts}', '**/*.config.{js,ts}'],
     languageOptions: { globals: globals.node },
   },
   prettier,

@@ -109,7 +109,7 @@ export function toTsQuery(q: string): string | null {
 }
 
 /** PostgREST returns a to-one embed as an object, but be lenient if it comes back as a one-item array. */
-const toOne = <S extends z.ZodType>(schema: S) =>
+export const toOne = <S extends z.ZodType>(schema: S) =>
   z.preprocess((v) => (Array.isArray(v) ? (v[0] ?? null) : v), schema.nullable());
 
 const detailRowSchema = z.object({
