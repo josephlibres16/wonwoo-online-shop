@@ -233,7 +233,7 @@ double_confirm_changes = true
 # On locally too, so the flow matches production (verification mails land in Mailpit, port 54324).
 enable_confirmations = true
 # If enabled, users will need to reauthenticate or have logged in recently to change their password.
-secure_password_change = false
+secure_password_change = true
 # If enabled, users will need to provide their current password to change their password, unless
 # they signed in with a one-time password, magic link, or recovery link.
 # require_current_password = true

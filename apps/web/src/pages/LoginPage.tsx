@@ -3,7 +3,14 @@ import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { signInSchema } from '@wonwoo/shared';
 import { useAuth } from '../features/auth/context';
 import { safeNext } from '../features/auth/guards';
-import { AuthCard, Notice, SubmitButton, TextField, fieldErrors } from '../features/auth/ui';
+import {
+  AuthCard,
+  Notice,
+  Screen,
+  SubmitButton,
+  TextField,
+  fieldErrors,
+} from '../features/auth/ui';
 
 export function LoginPage() {
   const { status, signIn } = useAuth();
@@ -15,7 +22,8 @@ export function LoginPage() {
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  if (status === 'signedIn') return <Navigate to={next} replace />;
+  if (status === 'loading') return <Screen>Loading…</Screen>;
+  if (status !== 'signedOut') return <Navigate to={next} replace />;
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

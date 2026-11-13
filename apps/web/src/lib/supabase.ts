@@ -3,7 +3,34 @@ import { createClient } from '@supabase/supabase-js';
 // Auth only. All data reads and writes go through the API.
 
 const REMEMBER_KEY = 'ww.remember';
+const RECOVERY_KEY = 'ww.recovery';
 const memory = new Map<string, string>();
+
+/**
+ * A password-reset email link opens the site with `#...&type=recovery`. Only a session that came from
+ * such a link may set a new password without the old one, so the page that does it checks this flag.
+ * It is captured here, at module load, before supabase-js reads and clears the URL hash.
+ */
+export function setRecoveryFlag(on: boolean): void {
+  try {
+    if (on) sessionStorage.setItem(RECOVERY_KEY, '1');
+    else sessionStorage.removeItem(RECOVERY_KEY);
+  } catch {
+    // Storage blocked: the PASSWORD_RECOVERY event still sets it in memory (see AuthProvider).
+  }
+}
+
+export function readRecoveryFlag(): boolean {
+  try {
+    return sessionStorage.getItem(RECOVERY_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+if (new URLSearchParams(window.location.hash.replace(/^#/, '')).get('type') === 'recovery') {
+  setRecoveryFlag(true);
+}
 
 /** True unless the person unticked "Remember me" at their last sign-in. */
 function rememberMe(): boolean {

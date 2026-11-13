@@ -8,7 +8,7 @@ import {
   type SignUpInput,
 } from '@wonwoo/shared';
 import { ApiError, apiFetch } from '../../lib/api';
-import { setRememberMe, supabase } from '../../lib/supabase';
+import { readRecoveryFlag, setRecoveryFlag, setRememberMe, supabase } from '../../lib/supabase';
 import { AuthContext, type AuthContextValue } from './context';
 
 /** Turns a Supabase Auth error into something a shopper can act on. */
@@ -42,10 +42,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Keyed by user id, so a stale profile is never shown for a different user (no reset-in-effect needed).
   const [profileState, setProfileState] = useState<ProfileState | null>(null);
   const [reloadCount, setReloadCount] = useState(0);
+  const [recovery, setRecovery] = useState(readRecoveryFlag);
 
   useEffect(() => {
     // INITIAL_SESSION fires on subscribe, after any session in the URL (email links) was read.
-    const { data } = supabase.auth.onAuthStateChange((_event, next) => {
+    // Keep this callback synchronous: calling supabase methods inside it can deadlock the client.
+    const { data } = supabase.auth.onAuthStateChange((event, next) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        setRecoveryFlag(true);
+        setRecovery(true);
+      } else if (event === 'SIGNED_OUT') {
+        setRecoveryFlag(false);
+        setRecovery(false);
+      }
       setSession(next);
       setSessionLoaded(true);
     });
@@ -66,9 +75,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       })
       .catch((error: unknown) => {
         if (cancelled) return;
-        // The account was deleted or the token is no longer accepted: end the session.
+        // The account was deleted or the token is no longer accepted: end the session on this device
+        // only (a global sign-out would log the person out everywhere). 503 and network errors are
+        // temporary: show the retry screen instead of signing anyone out.
         if (error instanceof ApiError && error.status === 401) {
-          void supabase.auth.signOut();
+          void supabase.auth.signOut({ scope: 'local' }).then(({ error: signOutError }) => {
+            if (signOutError && !cancelled)
+              setProfileState({ userId, profile: null, failed: true });
+          });
           return;
         }
         setProfileState({ userId, profile: null, failed: true });
@@ -115,7 +129,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signOut = useCallback(async () => {
-    await supabase.auth.signOut();
+    // This device only; the person's other devices stay signed in.
+    await supabase.auth.signOut({ scope: 'local' });
   }, []);
 
   const requestPasswordReset = useCallback(async (input: ResetRequestInput) => {
@@ -127,7 +142,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const updatePassword = useCallback(async (password: string) => {
     const { error } = await supabase.auth.updateUser({ password });
-    return error ? authErrorMessage(error) : null;
+    if (error) return authErrorMessage(error);
+    setRecoveryFlag(false);
+    setRecovery(false);
+    return null;
   }, []);
 
   const reloadProfile = useCallback(() => {
@@ -140,6 +158,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       status,
       session,
       profile,
+      recovery,
       signIn,
       signUp,
       signOut,
@@ -151,6 +170,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       status,
       session,
       profile,
+      recovery,
       signIn,
       signUp,
       signOut,

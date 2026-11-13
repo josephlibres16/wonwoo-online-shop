@@ -14,7 +14,7 @@ import { readAuthLinkError } from '../lib/supabase';
 
 // The reset email link signs the person in (Supabase puts the session in the URL), then lands here.
 export function ResetPasswordPage() {
-  const { status, updatePassword, signOut } = useAuth();
+  const { status, recovery, updatePassword, signOut } = useAuth();
   const navigate = useNavigate();
   const [linkError] = useState(readAuthLinkError);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -23,7 +23,9 @@ export function ResetPasswordPage() {
 
   if (status === 'loading') return <Screen>Loading…</Screen>;
 
-  if (status === 'signedOut' || linkError) {
+  // Only a session that came from the reset email may set a password here. A normal signed-in session
+  // must not (a shared computer, a stolen token): that needs the current password, in account settings.
+  if (status === 'signedOut' || !recovery || linkError) {
     return (
       <AuthCard title="Reset link problem">
         <Notice tone="error">

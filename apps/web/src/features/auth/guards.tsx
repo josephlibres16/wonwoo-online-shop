@@ -5,9 +5,16 @@ import { Notice, Screen } from './ui';
 
 /** Only same-site paths are valid redirect targets (blocks `?next=https://evil.example` and `//evil.example`). */
 export function safeNext(next: string | null | undefined, fallback = '/'): string {
-  if (!next || !next.startsWith('/') || next.startsWith('//') || next.startsWith('/\\'))
+  if (!next || !next.startsWith('/')) return fallback;
+  try {
+    // Parse it the way the browser will: tabs and newlines are stripped and backslashes become
+    // slashes, so `/\t/evil.com` and `/\evil.com` turn into other origins. Same origin only.
+    const url = new URL(next, window.location.origin);
+    if (url.origin !== window.location.origin) return fallback;
+    return url.pathname + url.search + url.hash;
+  } catch {
     return fallback;
-  return next;
+  }
 }
 
 /** Wrap routes that need a signed-in user. Signed-out visitors go to /login and come back afterwards. */

@@ -1,3 +1,4 @@
+import { isAuthRetryableFetchError } from '@supabase/supabase-js';
 import type { RequestHandler } from 'express';
 import { profileSchema, type Profile, type UserRole } from '@wonwoo/shared';
 import { userClient } from '../db/userClient.js';
@@ -24,6 +25,8 @@ export function getAuth(req: { auth?: AuthContext }): AuthContext {
 }
 
 const unauthenticated = () => new HttpError(401, 'unauthenticated', 'Sign in to continue');
+const authUnavailable = () =>
+  new HttpError(503, 'auth_unavailable', 'Sign-in is temporarily unavailable. Please try again.');
 
 /**
  * Verifies the bearer token, then loads the caller's profile on every request, so a demoted,
@@ -35,7 +38,16 @@ export const authenticate: RequestHandler = async (req, _res, next) => {
   if (!token) throw unauthenticated();
 
   const client = userClient(req);
-  const { data, error } = await client.auth.getClaims(token);
+  let claimsResult: Awaited<ReturnType<typeof client.auth.getClaims>>;
+  try {
+    claimsResult = await client.auth.getClaims(token);
+  } catch {
+    throw authUnavailable(); // network failure reaching Supabase Auth
+  }
+  const { data, error } = claimsResult;
+  // Auth being briefly unreachable is not the user's fault: 503 (the web app retries) rather than
+  // a 401, which would make the web app end their session.
+  if (error && isAuthRetryableFetchError(error)) throw authUnavailable();
   const claims = data?.claims;
   // The anon key is also a valid JWT: it has no `sub` and role "anon", so it must not pass.
   if (error || !claims?.sub || claims.role !== 'authenticated') throw unauthenticated();
@@ -45,6 +57,8 @@ export const authenticate: RequestHandler = async (req, _res, next) => {
     .select('id, email, full_name, mobile, role, is_blocked, consent_at, deleted_at')
     .eq('id', claims.sub)
     .maybeSingle();
+  // PGRST301: PostgREST rejected the token itself (expired or revoked since getClaims).
+  if (profileError?.code === 'PGRST301') throw unauthenticated();
   if (profileError) throw profileError;
   if (!row || row.deleted_at) throw unauthenticated();
 

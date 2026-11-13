@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { meResponseSchema, updateProfileSchema } from '@wonwoo/shared';
 import { serviceClient } from '../../db/serviceClient.js';
+import { parseRequest } from '../../lib/parseRequest.js';
 import { authenticate, getAuth } from '../../middleware/auth.js';
 
 export const meRouter = Router();
@@ -14,7 +15,7 @@ meRouter.get('/me', authenticate, (req, res) => {
 // update (the audit trigger on profiles records it, crediting updated_by).
 meRouter.patch('/me', authenticate, async (req, res) => {
   const { userId } = getAuth(req);
-  const changes = updateProfileSchema.parse(req.body);
+  const changes = parseRequest(updateProfileSchema, req.body);
 
   const { data, error } = await serviceClient()
     .from('profiles')

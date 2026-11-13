@@ -18,6 +18,8 @@ begin
   insert into auth.users (id, email, aud, role, raw_user_meta_data)
   values (v_id, p_label || '-' || substr(v_id::text, 1, 8) || '@test.local', 'authenticated', 'authenticated',
           jsonb_build_object('full_name', p_label));
+  -- Test users have agreed to the privacy policy (checkout needs it); 05_auth tests the missing case.
+  update public.profiles set consent_at = now() where id = v_id;
   if p_role <> 'customer' then
     update public.profiles set role = p_role where id = v_id;
   end if;

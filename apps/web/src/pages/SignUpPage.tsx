@@ -2,7 +2,14 @@ import { useState, type FormEvent } from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import { signUpSchema } from '@wonwoo/shared';
 import { useAuth } from '../features/auth/context';
-import { AuthCard, Notice, SubmitButton, TextField, fieldErrors } from '../features/auth/ui';
+import {
+  AuthCard,
+  Notice,
+  Screen,
+  SubmitButton,
+  TextField,
+  fieldErrors,
+} from '../features/auth/ui';
 
 export function SignUpPage() {
   const { status, signUp } = useAuth();
@@ -11,7 +18,8 @@ export function SignUpPage() {
   const [busy, setBusy] = useState(false);
   const [sentTo, setSentTo] = useState<string | null>(null);
 
-  if (status === 'signedIn') return <Navigate to="/account" replace />;
+  if (status === 'loading') return <Screen>Loading…</Screen>;
+  if (status !== 'signedOut') return <Navigate to="/account" replace />;
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

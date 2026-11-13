@@ -23,6 +23,7 @@ export function AuthCallbackPage() {
     );
   }
   if (status === 'loading') return <Screen>Verifying…</Screen>;
-  if (status === 'signedIn') return <Navigate to="/account" replace />;
+  // Signed in, or signed in but the account failed to load (the account page offers a retry).
+  if (status !== 'signedOut') return <Navigate to="/account" replace />;
   return <Navigate to="/login?verified=1" replace />;
 }
