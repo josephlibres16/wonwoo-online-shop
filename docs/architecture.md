@@ -170,7 +170,7 @@ Conventions: `uuid` primary keys (`gen_random_uuid()`), `timestamptz` everywhere
 | packed                             | shipped          | staff                                     | courier and tracking number required                                                            |
 | shipped                            | delivered        | staff, or the customer ("Order received") |                                                                                                 |
 | processing, arrived_ph, packed     | refunded         | staff                                     | `record_refund` covering the full paid amount; releases stock and POB                           |
-| cancelled (unpaid)                 | under_review     | staff                                     | reinstating after a late receipt (A6); only if stock can be held again                          |
+| cancelled (unpaid)                 | under_review     | staff                                     | `reinstate_order` after a late receipt (A6); only if stock can be held again                    |
 
 Any transition not in this table is rejected by the database function, not just hidden in the UI. Extra payments can be submitted and approved in any paid state (for example a shipping fee collected later); they add to `paid_centavos` without changing the status.
 
@@ -216,8 +216,18 @@ Locks the order, then the payment. Refuses if the payment is not pending (two st
 - `mark_batch_arrived(staff_id, batch_id)` — moves every processing order in the batch, one event and one email each.
 - `record_refund(staff_id, order_id, amount, method, reference, reason)`.
 - `set_stock(staff_id, variant_id, stock_total)` — refuses a total below what is already reserved.
+- `reinstate_order(staff_id, order_id, note)` — the §5 "cancelled → under_review" row (A6). Only for a cancelled order with `paid_centavos = 0` and a pending (late) payment. Locks the order, then stock and POB in the usual order; fails with `SOLD_OUT` if the stock can no longer be held; re-claims POB slots where they remain (the line's `pob_qty` is reduced if not). _Added in phase 2._
 - `expire_unpaid_orders()` — pg_cron, every 5 minutes. Picks orders that are awaiting payment or receipt rejected, past `payment_due_at`, with `paid_centavos = 0` and no pending payment, using `for update skip locked`, and cancels each. Because it runs inside the database, stock is released even if the API is down.
-- `queue_payment_reminders()` — pg_cron, every 15 minutes. One reminder per order, guaranteed by `email_outbox.dedupe_key`.
+- `queue_payment_reminders()` — pg_cron, every 15 minutes. One reminder per order and deadline (a fresh deadline after a rejection gets its own), guaranteed by `email_outbox.dedupe_key`.
+
+**Phase 2 implementation notes.**
+
+- Errors are raised with SQLSTATE `P0001`; the `HINT` carries a stable code (`SOLD_OUT`, `LIMIT_EXCEEDED`, `PAST_CUTOFF`, `INVALID_TRANSITION`, `ALREADY_REVIEWED`, `SELF_REVIEW`, `FORBIDDEN`, `NOT_FOUND`…) and `DETAIL` may carry JSON. The API maps the code to its error shape.
+- The functions are `security definer` in `public` (so the API can call them with `.rpc()`). Helpers and trigger functions are in `private`. The per-customer lock is `pg_advisory_xact_lock(hashtextextended('customer:' || user_id, 0))`.
+- The per-customer limit (A9) counts orders that are not cancelled **or refunded**, since a refunded order's stock is released.
+- `profiles.id` has no foreign key to `auth.users`: deleting the login (account deletion) must leave the anonymised profile that orders still reference.
+- Blocked or deleted staff fail `private.is_staff()` at once.
+- The pg_cron ping to `POST /internal/send-emails` is added in phase 11 (it needs the API URL and the cron secret in Vault).
 
 ### Invariants the tests in phase 12 must prove
 
