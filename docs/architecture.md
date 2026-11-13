@@ -1,0 +1,366 @@
+# Architecture — Wonwoo Online Shop (phase 0)
+
+Nov 14, 2026. This is the design that phases 1–14 build against. It covers the folder structure, how the pieces talk to each other, the database tables, the access rules (RLS), the stock and payment transactions, and the API routes.
+
+It follows `feature-spec.md`. Where the spec was contradictory or silent, it uses the defaults listed in `spec-review.md` (referenced here as A1, B3, D2 and so on).
+
+## 1. The five rules everything else follows
+
+1. **Reads run as the caller; writes run through the API.** The browser never writes to the database directly. Every table has RLS enabled with *read-only* policies. No `insert`, `update` or `delete` policy exists for any browser role, so a stolen or tampered session can at worst read what that user was already allowed to read.
+2. **Anything that touches stock, POB slots or money is one Postgres function**, run in one transaction with row locks. The API calls the function; it never does "read stock, then write stock" as two steps.
+3. **Columns that customers must not see live in their own staff-only tables.** RLS hides rows, not columns, so stock counts, fraud-check results, receipt fingerprints and internal notes are split out (`variant_stock`, `payment_checks`, `receipts`, `order_notes`).
+4. **Money is integer centavos** in every table, API payload and piece of frontend state. Prices and fees are always read from the database inside the transaction, never taken from the request.
+5. **Every state change writes its own history** in the same transaction: an `order_events` row for the customer timeline, an `audit_log` row for staff actions, an `email_outbox` row for any email. If the transaction rolls back, none of them exist.
+
+## 2. System overview
+
+```
+Browser (React + Vite, on Vercel CDN)
+  │
+  ├── Supabase Auth  (sign-up, login, reset — direct from the browser, supabase-js)
+  │
+  ├── /api/v1/*  ──►  Express API (Docker container, Vercel container runtime)
+  │                     ├── user client   (caller's JWT → RLS applies)   → all reads
+  │                     └── service client (service-role key)            → write functions, storage signing
+  │
+  └── Supabase Storage  (direct upload/download using one-time signed links issued by the API)
+
+Supabase Postgres
+  ├── tables + RLS
+  ├── transaction functions (place_order, review_payment, …) — executable by service role only
+  └── pg_cron: expire unpaid orders, queue reminders, ping the API to send queued emails
+```
+
+- **Auth:** the browser talks to Supabase Auth directly and sends the session JWT to the API as a bearer token. The API verifies the JWT, then loads the caller's `profiles` row for role and blocked status on every request (not from the token, so a demoted staff member loses access at once).
+- **Same origin:** one Vercel project serves the frontend and routes `/api/*` to the container (Vercel Services). No CORS, and cookies are not used for API auth, so no CSRF surface.
+- **Hosting caveat (D1):** the container runtime is in beta. The Express app must not depend on anything container-specific (no local disk, no in-memory state between requests), so it can be redeployed as an ordinary Vercel Function without code changes.
+- **Request size (D2):** Vercel rejects request bodies over 4.5 MB. No file ever passes through the API; see §8.
+
+## 3. Folder structure
+
+npm workspaces, TypeScript everywhere.
+
+```
+wonwoo-online-shop/
+├── apps/
+│   ├── web/                        React + Vite + Tailwind
+│   │   └── src/
+│   │       ├── app/                router, providers, layouts (shop, account, admin)
+│   │       ├── pages/              one file per route
+│   │       ├── features/           catalog, cart, checkout, orders, account, admin/{payments,orders,products,batches,settings}
+│   │       ├── components/ui/      design system: Button, Badge, ProductCard, Field, Toast, Skeleton…
+│   │       └── lib/                api client, supabase client (auth only), money formatting
+│   └── api/                        Express
+│       ├── Dockerfile
+│       └── src/
+│           ├── app.ts              express app (no listen) — also the fallback Vercel Function entry
+│           ├── server.ts           listens on $PORT, 0.0.0.0
+│           ├── config/             env parsing (zod); fails fast on missing vars
+│           ├── middleware/         auth, requireRole, rateLimit, validate, errorHandler
+│           ├── modules/            catalog, cart, checkout, orders, payments, account,
+│           │                       admin/{payments,orders,products,batches,content,settings,staff}, jobs
+│           ├── db/                 userClient(req), serviceClient, generated types
+│           └── lib/                storage signing, file checks, image hash, email, PSGC lookup
+├── packages/
+│   └── shared/                     zod schemas for every request/response, status enums, money helpers
+├── supabase/
+│   ├── config.toml
+│   ├── migrations/                 SQL only — tables, RLS, functions, cron
+│   ├── seed.sql
+│   └── tests/                      pgTAP: RLS per role, transaction invariants
+├── docs/
+├── .github/workflows/
+├── docker-compose.yml              runs apps/api; Supabase CLI runs the local stack beside it
+├── vercel.json                     services: web + api, rewrite /api/* → api
+└── CLAUDE.md
+```
+
+To check in phase 1: whether a Vercel service's Docker build can see `packages/shared` outside its own root. If not, bundle the API (tsup/esbuild) so the shared code is compiled in before the image is built.
+
+## 4. Database schema
+
+Conventions: `uuid` primary keys (`gen_random_uuid()`), `timestamptz` everywhere (cut-offs are shown in Asia/Manila), `*_centavos integer check (>= 0)`, `created_at` / `updated_at` on every table. Tables that staff edit carry `updated_by uuid` (used by the audit trigger, §7) and are soft-deleted (`is_active` / `archived_at`), never hard-deleted.
+
+### Enums
+
+| Enum | Values |
+| --- | --- |
+| `user_role` | customer, staff, owner |
+| `product_type` | onhand, preorder |
+| `product_status` | draft, published, hidden |
+| `availability` | in_stock, low_stock, sold_out |
+| `batch_status` | open, closed, ordered, arrived |
+| `order_status` | awaiting_payment, under_review, receipt_rejected, processing, arrived_ph, packed, shipped, delivered, cancelled, refunded |
+| `payment_status` | pending, approved, rejected |
+| `hold_status` | held, committed, released |
+
+### Identity
+
+| Table | Columns | Notes |
+| --- | --- | --- |
+| `profiles` | `id` (= `auth.users.id`), `email`, `full_name`, `mobile`, `role` default customer, `is_blocked`, `consent_at`, `deleted_at` | Row created by a trigger on `auth.users` insert, always as `customer`. `email` kept in sync by trigger. Role changes only through the owner-only API. |
+| `addresses` | `user_id`, `recipient_name`, `mobile`, `region_code/name`, `province_code/name`, `city_code/name`, `barangay_code/name`, `street_line`, `postal_code`, `is_default` | PSGC codes plus the names, so an address still reads correctly if the dataset changes. One default per user (partial unique index). |
+
+### Catalog
+
+| Table | Columns | Notes |
+| --- | --- | --- |
+| `artists` | `name`, `slug`, `image_path`, `sort`, `is_active` | |
+| `categories` | `name`, `slug`, `sort`, `is_active` | Drives the category bar. |
+| `preorder_batches` | `name`, `cutoff_at`, `eta_text`, `status`, `arrived_at` | One cut-off and one ETA per batch. Orders are split per batch. |
+| `products` | `artist_id`, `category_id`, `name`, `slug`, `description`, `inclusions`, `shipping_notes`, `type`, `batch_id`, `per_customer_limit`, `status`, `publish_at`, `opens_at`, `tags text[]`, `is_limited`, `counts_toward_charts`, `release_date`, `search tsvector` | `check (type = 'onhand' or batch_id is not null)`. Visible when `status = 'published'` and `publish_at` has passed. Orderable when `opens_at` has passed and (for pre-orders) the batch is open and before cut-off. |
+| `product_images` | `product_id`, `path`, `alt`, `sort` | Path prefix in the `media` bucket; each image is stored at 3 widths as WebP. |
+| `product_variants` | `product_id`, `name`, `sku` unique, `price_centavos`, `sort`, `is_active`, `availability` | The public face of a version. `availability` is maintained by trigger from `variant_stock`. |
+| `variant_stock` | `variant_id` PK, `stock_total` (null = no cap), `stock_reserved` default 0, `low_stock_threshold` | **Staff-only.** `check (stock_reserved >= 0)` and `check (stock_total is null or stock_reserved <= stock_total)` — the database itself refuses an oversell. This is the row `place_order` locks. |
+| `pob_offers` | `product_id` unique, `description`, `total_slots`, `claimed_slots`, `is_active` | `check (claimed_slots between 0 and total_slots)`. Public, so the "62 of 100 claimed" bar can be shown. |
+
+### Cart and orders
+
+| Table | Columns | Notes |
+| --- | --- | --- |
+| `cart_items` | PK (`user_id`, `variant_id`), `qty check (between 1 and 99)` | Guest cart lives in the browser and is merged at login. Nothing is reserved here. |
+| `checkouts` | `user_id`, `idempotency_key`, unique (`user_id`, `idempotency_key`) | Groups the orders created by one checkout and makes a double-click or retry return the same orders. |
+| `orders` | `order_number` (`WW-` + sequence), `user_id`, `checkout_id`, `kind` (`product_type`), `batch_id`, `status`, `subtotal_centavos`, `shipping_fee_centavos`, `packaging_fee_centavos`, `total_centavos`, `paid_centavos`, `refunded_centavos`, `payment_due_at`, `shipping_address jsonb` (snapshot), `courier_id`, `courier_name`, `tracking_number`, `customer_note`, `cancel_reason`, `placed_at`, `paid_at`, `shipped_at`, `delivered_at`, `cancelled_at` | `check (total = subtotal + shipping + packaging)`. `paid_centavos` is the sum of approved payments, updated only by `review_payment`. `payment_due_at` is null while a receipt is under review (A4). |
+| `order_items` | `order_id`, `variant_id`, `product_id`, `product_name`, `variant_name`, `sku`, `unit_price_centavos`, `qty`, `pob_qty` | Name, SKU and price are snapshots taken at checkout. `pob_qty` = how many units of this line got a POB slot. |
+| `stock_holds` | `order_item_id` unique, `variant_id`, `qty`, `status`, `released_at` | **Staff-only.** held → committed (order fully paid) → or released (order cancelled). The unique key makes a release impossible to apply twice. |
+| `pob_claims` | `order_item_id` unique, `pob_offer_id`, `qty`, `status` (held / released), `released_at` | **Staff-only.** |
+| `order_events` | `order_id`, `from_status`, `to_status`, `actor_id` (null = system), `note` | The customer-visible timeline. Append-only. |
+| `order_notes` | `order_id`, `author_id`, `body` | **Staff-only** internal notes. |
+
+### Payments
+
+| Table | Columns | Notes |
+| --- | --- | --- |
+| `payments` | `order_id`, `user_id`, `bank_account_id`, `bank_name` (snapshot), `declared_amount_centavos`, `reference_number`, `reference_norm` (generated: digits and letters only, upper-cased; indexed), `transferred_on`, `status`, `approved_amount_centavos`, `reject_reason`, `reviewed_by`, `reviewed_at`, `is_late` | One row per transfer. Many per order. `reject_reason` is shown to the customer. |
+| `payment_checks` | `payment_id` PK, `amount_diff_centavos`, `reference_reused_payment_id`, `duplicate_receipt_id`, `is_late`, `is_flagged` | **Staff-only.** The auto-check results. Kept apart so customers can't see which fraud check they tripped. |
+| `receipts` | `payment_id` unique, `storage_path`, `mime_type`, `size_bytes`, `sha256` (indexed), `phash` (images only; indexed) | **Staff-only table.** Customers get their own receipt through an API route that checks ownership and returns a signed link. |
+| `refunds` | `order_id`, `amount_centavos`, `method`, `reference_number`, `reason`, `created_by` | A record of money sent back by hand. Changes the order status only when it refunds the whole order (A2). |
+
+### Settings, content, operations
+
+| Table | Columns | Notes |
+| --- | --- | --- |
+| `bank_accounts` | `kind` (bank / ewallet), `bank_name`, `account_name`, `account_number`, `instructions`, `is_active`, `sort` | Shown to logged-in customers only. Owner-only edits. |
+| `couriers` | `name`, `fee_centavos`, `is_active`, `sort` | Flat fee per courier in the MVP (B3). |
+| `settings` | `key` PK, `value jsonb`, `is_public` | Keys: `payment_deadline_hours`, `reminder_hours_before`, `packaging_fee_centavos`, `announcement`, `store_closed`, `late_upload_days`, `staff_alert_email`. |
+| `banners` | `image_path`, `link_url`, `sort`, `is_active` | |
+| `pages` | `slug` PK, `title`, `body_md` | How to pay, Shipping, FAQs, Terms, Privacy, Contact. |
+| `audit_log` | `id bigint identity`, `actor_id`, `actor_role`, `action`, `entity`, `entity_id`, `before jsonb`, `after jsonb`, `created_at` | Append-only: a trigger raises on any `update` or `delete`. |
+| `email_outbox` | `to_email`, `template`, `payload jsonb`, `dedupe_key` unique, `status` (queued / sent / failed), `attempts`, `send_after`, `sent_at` | Service-only. Written in the same transaction as the event that causes the email. |
+| `rate_limits` | PK (`key`, `window_start`), `count` | Service-only. Fixed-window counter used by the API's rate limiter, since a serverless API has no shared memory. |
+
+### Not built in the MVP (named now so nothing collides later)
+
+`wishlist_items`, `restock_alerts`, `vouchers`, `reviews`, `group_orders`, `group_order_slots`, `problem_reports`, `feedback_photos`, `newsletter_subscribers`, `artist_members`, `batch_costs`, `customer_flags`.
+
+## 5. Order and payment state machine
+
+| From | To | Who | How |
+| --- | --- | --- | --- |
+| — | awaiting_payment | customer | `place_order` — holds stock and POB, sets `payment_due_at` |
+| awaiting_payment, receipt_rejected | under_review | customer | `submit_payment` — clears `payment_due_at` |
+| under_review | processing | staff | `review_payment` approve, and approved total ≥ order total; holds become committed |
+| under_review | awaiting_payment | staff | approve, but a balance remains (A1); new `payment_due_at` |
+| under_review | receipt_rejected | staff | reject with a reason, and no other payment is pending; new `payment_due_at` |
+| awaiting_payment, receipt_rejected | cancelled | customer, staff, system | `cancel_order` — releases stock and POB. Customer and system only when `paid_centavos = 0` (A5) |
+| processing | arrived_ph | staff | pre-orders only; one order, or a whole batch with `mark_batch_arrived` |
+| processing (on-hand), arrived_ph | packed | staff | |
+| packed | shipped | staff | courier and tracking number required |
+| shipped | delivered | staff | |
+| processing, arrived_ph, packed | refunded | staff | `record_refund` covering the full paid amount; releases stock and POB |
+| cancelled (unpaid) | under_review | staff | reinstating after a late receipt (A6); only if stock can be held again |
+
+Any transition not in this table is rejected by the database function, not just hidden in the UI. Extra payments can be submitted and approved in any paid state (for example a shipping fee collected later); they add to `paid_centavos` without changing the status.
+
+## 6. The transaction functions
+
+All live in the database, are owned by the migration role, have `search_path` pinned, and have `execute` revoked from `public`, `anon` and `authenticated` — only the API's service role can call them. Each takes the acting user's id as a parameter (the API supplies it from the verified token, never from the request body).
+
+**Lock order, always the same, so two transactions can never deadlock:** per-customer advisory lock → `orders` row → `variant_stock` rows in id order → `pob_offers` rows in id order.
+
+### `place_order(user_id, idempotency_key, address, courier_id, note)`
+
+1. Take `pg_advisory_xact_lock` on the user. A customer's own parallel checkouts now run one after another, which is what makes the per-customer limit airtight.
+2. If a `checkouts` row with this key exists, return its orders and stop.
+3. Read the cart from `cart_items` joined to products, variants and batches. Prices come from here.
+4. Reject if any line is unpublished, not yet open (`opens_at`), past cut-off, in a closed batch, or if the store is closed or the user is blocked.
+5. For each product, check `per_customer_limit` against the customer's quantity across all of their non-cancelled orders plus this cart (A9).
+6. `select … for update` the `variant_stock` rows, ordered by id. For each line, if `stock_total` is not null and `stock_reserved + qty > stock_total`, fail with a "sold out" error naming the line. Otherwise add `qty` to `stock_reserved`.
+7. `select … for update` the `pob_offers` rows. Give each line as many slots as remain, up to its quantity; record it in `pob_qty`. Running out of POB does not fail the order — the response tells the customer how many units get one.
+8. Split the lines: one order for on-hand items, one per pre-order batch. Insert `orders`, `order_items`, `stock_holds`, `pob_claims`, `order_events`. Each order gets the courier fee and packaging fee, and `payment_due_at = now() + payment_deadline_hours`.
+9. Delete the cart rows. Queue the "order placed" email.
+
+If anything fails, the whole checkout rolls back — a customer never ends up with half of a mixed cart.
+
+### `submit_payment(user_id, order_id, declared_amount, reference, transferred_on, bank_account_id, receipt…)`
+
+Locks the order. Allowed when the order belongs to the user and is awaiting payment, receipt rejected, in any paid state (top-up), or cancelled for non-payment within `late_upload_days`. Inserts `payments`, `receipts` and `payment_checks`:
+
+- amount: declared amount minus balance due
+- reference reused: another payment with the same `reference_norm`
+- duplicate image: another receipt with the same `sha256`, or a `phash` within a small distance
+- late: order already cancelled, or past `payment_due_at`
+
+Moves the order to under review (not if it is cancelled or already paid), clears the deadline, and queues the customer email and the staff alert.
+
+### `review_payment(staff_id, payment_id, decision, approved_amount, reason)`
+
+Locks the order, then the payment. Refuses if the payment is not pending (two staff clicking at once: the second gets "already reviewed"), or if the staff member is the order's customer. On approve: adds `approved_amount` to `paid_centavos` and applies the state table in §5. On reject: stores the reason. Writes `order_events`, `audit_log`, and the customer email.
+
+### The others
+
+- `cancel_order(actor_id, order_id, reason)` — locks the order; sets every `stock_holds` and `pob_claims` row to released and subtracts them from `variant_stock` / `pob_offers`.
+- `set_order_status(staff_id, order_id, to_status, note, courier, tracking)` — enforces §5.
+- `mark_batch_arrived(staff_id, batch_id)` — moves every processing order in the batch, one event and one email each.
+- `record_refund(staff_id, order_id, amount, method, reference, reason)`.
+- `set_stock(staff_id, variant_id, stock_total)` — refuses a total below what is already reserved.
+- `expire_unpaid_orders()` — pg_cron, every 5 minutes. Picks orders that are awaiting payment or receipt rejected, past `payment_due_at`, with `paid_centavos = 0` and no pending payment, using `for update skip locked`, and cancels each. Because it runs inside the database, stock is released even if the API is down.
+- `queue_payment_reminders()` — pg_cron, every 15 minutes. One reminder per order, guaranteed by `email_outbox.dedupe_key`.
+
+### Invariants the tests in phase 12 must prove
+
+1. For every variant: `stock_reserved` = sum of `qty` over its held and committed `stock_holds`.
+2. For every POB offer: `claimed_slots` = sum of `qty` over its held `pob_claims`.
+3. 50 parallel `place_order` calls for the last unit: exactly one succeeds.
+4. The same customer checking out in parallel can never exceed `per_customer_limit`.
+5. `orders.paid_centavos` = sum of `approved_amount_centavos` over the order's approved payments.
+6. An order is in a paid state only if `paid_centavos >= total_centavos`.
+7. Approve racing auto-cancel on the same order: exactly one wins, and stock is consistent afterwards.
+8. Retrying `place_order` with the same idempotency key creates no second order and holds no extra stock.
+
+## 7. Access rules (RLS)
+
+RLS is enabled on every table. Helper functions `private.is_staff()` and `private.is_owner()` look up the caller's role; they sit in a schema the public API does not expose.
+
+**No table has an insert, update or delete policy.** All writes go through the API's service role.
+
+| Table | Not logged in | Customer | Staff | Owner |
+| --- | --- | --- | --- | --- |
+| `artists`, `categories`, `preorder_batches`, `banners`, `pages` | read active | read active | read all | read all |
+| `products`, `product_images`, `product_variants` | read published | read published | read all | read all |
+| `pob_offers` | read (published products) | same | read all | read all |
+| `variant_stock`, `stock_holds`, `pob_claims` | — | — | read | read |
+| `settings` | read `is_public` rows | read `is_public` rows | read all | read all |
+| `couriers` | read active | read active | read all | read all |
+| `bank_accounts` | — | read active | read all | read all |
+| `profiles` | — | read own row | read all | read all |
+| `addresses`, `cart_items`, `checkouts` | — | read own | — | — |
+| `orders`, `order_items`, `order_events`, `payments`, `refunds` | — | read own | read all | read all |
+| `payment_checks`, `receipts`, `order_notes` | — | — | read | read |
+| `audit_log` | — | — | — | read |
+| `email_outbox`, `rate_limits` | — | — | — | — |
+
+Other protections at the database level:
+
+- **Role escalation:** with no update policy on `profiles`, a customer cannot change their own role. The API's profile route accepts name and mobile only. The first owner is set by hand in SQL.
+- **Audit of admin edits:** a trigger on every staff-edited table writes `audit_log` (actor = the row's `updated_by`, before and after values). Money and stock functions write their own audit rows. A second trigger blocks hard deletes on those tables.
+- **Privacy:** account deletion anonymises the profile and addresses and removes the login; orders and payments are kept without personal details.
+
+## 8. Files
+
+| Bucket | Access | Contents |
+| --- | --- | --- |
+| `receipts` | Private. No storage policies at all, so only the service role can touch it. Bucket limits: 5 MB; JPEG, PNG, PDF. | `{order_id}/{random}.{ext}` |
+| `media` | Public read. Writes by the service role only. | Product images and banners, stored as WebP at 3 widths (D6) |
+
+**Receipt upload, step by step (D2):**
+
+1. Browser asks `POST /orders/:id/receipt-uploads`. The API checks the order is the caller's and can take a payment, applies the rate limit, and returns a one-time signed upload link for a path it chose.
+2. Browser uploads the file straight to Supabase Storage.
+3. Browser calls `POST /orders/:id/payments` with the upload id and the form fields.
+4. The API downloads the stored file and checks the real file type from its first bytes (not the name or the browser's claim), its size, and that it is a readable image or PDF. Anything else is deleted and refused. It then computes the SHA-256 and, for images, the perceptual hash, and calls `submit_payment`.
+5. A daily job deletes uploaded files that never became a payment.
+
+**Viewing a receipt:** `GET /payments/:id/receipt-link` returns a signed link valid for 2 minutes — to staff for any payment, to a customer only for their own (A10). Each staff view is written to the audit log.
+
+## 9. API routes
+
+Base path `/api/v1`. Every body and query is validated with the zod schema from `packages/shared`. Errors use one shape: `{ error: { code, message, details? } }`.
+
+### Public
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /health` | Uptime check |
+| `GET /site` | Announcement, categories, public settings, store-closed flag (one call for the layout) |
+| `GET /home` | Banners, closing-soon pre-orders, artists, best sellers |
+| `GET /products` | Catalog and search: `q`, `artist`, `category`, `type`, `min_price`, `max_price`, `in_stock`, `sort`, `page` |
+| `GET /products/:slug` | Product, images, versions, batch, POB |
+| `GET /products/:slug/live` | Availability per version and POB claimed count only — small and cached for a few seconds |
+| `GET /search/suggest?q=` | Live suggestions: artists and products |
+| `GET /artists`, `GET /pages/:slug`, `GET /couriers` | |
+
+Catalog responses are cached at the CDN (`s-maxage=30, stale-while-revalidate=300`) so a drop-day rush mostly never reaches the database. Stock is always re-checked inside `place_order`, so a stale page can never oversell.
+
+### Customer (logged in)
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /me`, `PATCH /me` | Profile (name, mobile) |
+| `POST /me/delete` | Anonymise the account |
+| `GET/POST /me/addresses`, `PATCH/DELETE /me/addresses/:id` | |
+| `GET /cart`, `PUT /cart/items/:variantId`, `DELETE /cart/items/:variantId`, `POST /cart/merge` | Cart; merge takes the guest cart at login |
+| `POST /checkout/preview` | Validates the cart, shows the split into orders, fees and totals, and any warnings |
+| `POST /checkout` | Calls `place_order`. Requires an `Idempotency-Key` header |
+| `GET /bank-accounts` | Accounts to pay into |
+| `GET /orders`, `GET /orders/:orderNumber` | My orders; detail with items, timeline, payments, balance due |
+| `POST /orders/:id/cancel` | Only while unpaid |
+| `POST /orders/:id/receipt-uploads` | Step 1 of §8 |
+| `POST /orders/:id/payments` | Step 3 of §8 |
+| `GET /payments/:id/receipt-link` | Own receipts |
+
+### Staff (`/admin`)
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /admin/dashboard` | The four count cards, recent orders, closing batches, low stock |
+| `GET /admin/payments?status=`, `GET /admin/payments/:id` | Queue (oldest first) and detail with auto-check results |
+| `POST /admin/payments/:id/approve`, `POST /admin/payments/:id/reject` | `review_payment` |
+| `GET /admin/orders`, `GET /admin/orders/:id` | Search, filters, detail |
+| `POST /admin/orders/:id/status`, `POST /admin/orders/:id/cancel`, `POST /admin/orders/:id/reinstate` | |
+| `POST /admin/orders/:id/notes`, `POST /admin/orders/:id/refunds` | |
+| `GET/POST /admin/products`, `GET/PATCH /admin/products/:id`, `POST /admin/products/:id/variants`, `PATCH /admin/variants/:id`, `PUT /admin/variants/:id/stock` | Products, versions, stock |
+| `POST /admin/products/:id/image-uploads`, `POST /admin/products/:id/images`, `DELETE /admin/images/:id` | Signed upload, then the API resizes and stores |
+| `PUT /admin/products/:id/pob` | POB description and slots |
+| `GET/POST /admin/batches`, `PATCH /admin/batches/:id`, `POST /admin/batches/:id/arrived` | Cut-off, ETA, close or extend, batch arrival |
+| `GET/POST/PATCH /admin/artists`, `/admin/categories` | |
+
+### Owner only
+
+`/admin/settings`, `/admin/bank-accounts`, `/admin/couriers`, `/admin/banners`, `/admin/pages`, `/admin/staff` (invite, change role, remove), `GET /admin/audit-log`.
+
+### Internal
+
+`POST /internal/send-emails` — drains `email_outbox` through the email provider. Called by pg_cron every minute with a secret header; not reachable without it.
+
+### Cross-cutting
+
+- **Rate limits** (per user and per IP): receipt upload 10 per hour, checkout 20 per hour, search suggestions 60 per minute. Login, sign-up and reset are limited in Supabase Auth's own settings, with CAPTCHA on sign-up.
+- **Secrets:** the service-role key, email key and cron secret exist only in the API's environment. The browser bundle gets the Supabase URL and anon key only.
+- **Blocked customers** can log in and see their orders but cannot check out or upload.
+
+## 10. Decisions to confirm before phase 2
+
+These are the defaults built into this document. Changing one after the migrations exist costs real rework.
+
+| # | Decision | Default here | Alternative |
+| --- | --- | --- | --- |
+| 1 | Mixed cart payment (A8) | One payment per order | One transfer covering several orders — adds a `payment_allocations` table |
+| 2 | Short payments (A1) | Approve for the amount received; order waits for the balance | Reject and ask for a full new transfer (the money already received must then be refunded by hand) |
+| 3 | Database access | Supabase migrations + supabase-js, no Prisma | Prisma — bypasses RLS and needs its own migration flow |
+| 4 | POB in the MVP (B1) | Yes | Phase 2 — drop `pob_offers`, `pob_claims`, `pob_qty` |
+| 5 | Pre-order shipping fee | Paid at checkout | Billed on arrival in PH — the order total changes later and a second payment is required before packing |
+| 6 | Down payments | Not in the MVP; full payment to confirm | Allowed — add `orders.min_payment_centavos` |
+| 7 | Language | TypeScript | JavaScript |
+| 8 | Paid plans (D4, D5) | Vercel Pro and Supabase Pro for production | Free plans — no backups, daily-only cron on Vercel, project pauses when idle |
+
+## 11. What each later phase takes from this
+
+- **Phase 1** — §3 folder structure, the two database clients, `vercel.json` services, the Docker build check.
+- **Phase 2** — §4 tables, §7 policies, the helper functions and triggers. The transaction functions in §6 can land here or in the phase that first uses them.
+- **Phase 3** — profile trigger, role lookup middleware, owner bootstrap.
+- **Phase 6** — `place_order`, `cancel_order`, `expire_unpaid_orders`, invariants 1–4 and 8.
+- **Phase 7** — §8, `submit_payment`.
+- **Phase 8** — `review_payment`, `payment_checks`, invariants 5–7.
+- **Phase 11** — `email_outbox`, the pg_cron schedules.
+- **Phase 13** — audit against §1, §7 and the invariants.

@@ -5,6 +5,8 @@ K-pop merch shop for the Philippines: pre-orders and on-hand items, paid by bank
 ## Where things are
 
 - `docs/feature-spec.md` — full feature spec (pages, roles, order status flow, MVP vs phase 2). Read the relevant section before building a feature.
+- `docs/architecture.md` — phase 0 design: folder structure, tables, RLS matrix, transaction functions, state machine, API routes. **Build against this.** If a change is needed, update the document in the same commit.
+- `docs/spec-review.md` — contradictions and gaps found in the spec, with the default chosen for each (A1…E3). The architecture uses these defaults.
 - `docs/build-plan.md` — build phases in order, with the model and effort for each.
 - `docs/design/` — Concept D (Marketplace) mockups. Match these when building UI:
   - `home.webp` — top strip, header, category sidebar, hero, trust strip, cut-off countdown, shop by artist, best sellers, footer
@@ -43,6 +45,11 @@ Not set up yet (phase 1). Once they exist, list them here:
 
 ## Rules
 
+- **Reads run as the caller, writes go through the API.** No table gets an insert / update / delete RLS policy. The browser uses supabase-js for Auth only.
+- **Stock, POB and money changes are Postgres functions** called by the API's service role (`place_order`, `submit_payment`, `review_payment`, `cancel_order`…). Never read-then-write from Express. Keep the lock order in `docs/architecture.md` §6.
+- **Staff-only columns go in staff-only tables** (`variant_stock`, `payment_checks`, `receipts`, `order_notes`), because RLS hides rows, not columns.
+- **No file passes through the API** (Vercel rejects bodies over 4.5 MB). Uploads use signed upload links; the API then checks the stored file.
+- TypeScript everywhere; request and response shapes are zod schemas in `packages/shared`. No Prisma.
 - **Money is integer centavos** everywhere (DB, API, frontend state). Format to ₱ only for display. Never use floats for money.
 - **Every table has RLS enabled** with explicit policies. Customers read only their own orders, payments, receipts and addresses. New table without RLS = bug.
 - **Stock and POB slot changes happen only inside a database transaction** (row locks or a single SQL function). Holds are taken when an order is placed and released on cancel, unpaid timeout, or receipt rejection (POB). Two buyers must never get the last item.
