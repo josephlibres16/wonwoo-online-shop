@@ -16,7 +16,9 @@ select '00000000-0000-0000-0000-000000000000', u.id, 'authenticated', 'authentic
   from (values
     ('00000000-0000-4000-8000-000000000001'::uuid, 'owner@wonwoo.test', 'Shop Owner'),
     ('00000000-0000-4000-8000-000000000002'::uuid, 'staff@wonwoo.test', 'Staff Member'),
-    ('00000000-0000-4000-8000-000000000003'::uuid, 'customer@wonwoo.test', 'Juan Dela Cruz')
+    ('00000000-0000-4000-8000-000000000003'::uuid, 'customer@wonwoo.test', 'Juan Dela Cruz'),
+    -- Holds the demo sales below, so customer@ starts with no orders (per-customer limits count them).
+    ('00000000-0000-4000-8000-000000000004'::uuid, 'buyer@wonwoo.test', 'Demo Buyer')
   ) as u (id, email, full_name);
 
 insert into auth.identities (provider_id, user_id, identity_data, provider, last_sign_in_at, created_at, updated_at)
@@ -28,14 +30,16 @@ select u.id::text, u.id,
 
 update public.profiles set role = 'owner' where email = 'owner@wonwoo.test';
 update public.profiles set role = 'staff' where email = 'staff@wonwoo.test';
-update public.profiles set mobile = '09171234567', consent_at = now() where email = 'customer@wonwoo.test';
+update public.profiles set mobile = '09171234567', consent_at = now()
+ where email in ('customer@wonwoo.test', 'buyer@wonwoo.test');
 
 insert into public.addresses (
   user_id, recipient_name, mobile, region_code, region_name, province_code, province_name,
   city_code, city_name, barangay_code, barangay_name, street_line, postal_code, is_default
 )
-select id, 'Juan Dela Cruz', '09171234567', '1300000000', 'National Capital Region (NCR)', null, null,
-       '1380600000', 'City of Makati', '1380600001', 'Bel-Air', '123 Sample St.', '1209', true
+-- PSGC 10-digit codes, as in apps/api/src/lib/psgc/psgc.json.
+select id, 'Juan Dela Cruz', '09171234567', '1300000000', 'NCR (National Capital Region)', null, null,
+       '1380300000', 'City of Makati', '1380300002', 'Bel-Air', '123 Sample St.', '1209', true
   from public.profiles where email = 'customer@wonwoo.test';
 
 -- Catalog --------------------------------------------------------------------------------------
@@ -201,11 +205,12 @@ select p.id, 'Exclusive shop photocard', 100
   join public.products p on p.slug = x.slug;
 
 -- Demo sales: real held orders (not just numbers) so the POB 'claimed' bars, best sellers and the stock
--- and POB invariants all agree. Placed by the demo customer, awaiting payment far into the future.
+-- and POB invariants all agree. Placed by buyer@ (not customer@, whose per-customer limits must start
+-- clean), awaiting payment far into the future.
 do $$
 declare
   r record;
-  v_user uuid := (select id from public.profiles where email = 'customer@wonwoo.test');
+  v_user uuid := (select id from public.profiles where email = 'buyer@wonwoo.test');
   v_order uuid;
   v_item uuid;
 begin

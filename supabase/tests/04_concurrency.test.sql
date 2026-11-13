@@ -164,6 +164,46 @@ select is((select count(*) from public.orders where user_id in (select user_id f
 select is((select count(*) from public.orders where user_id in (select user_id from multi_old) and status <> 'cancelled'),
   0::bigint, 'every overdue multi-variant order was cancelled');
 
+-- Cart functions (migration 16) racing place_order: no deadlock -----------------------------------
+-- Raw cart UPDATE / DELETE lock the cart row before the trigger's advisory lock (the old deadlock);
+-- the cart functions take the customer lock first, like place_order. Each statement records any
+-- deadlock or serialization failure in a committed log table (the parallel sessions cannot see temp
+-- tables). Business errors (CART_EMPTY when the remove wins, ...) are expected and not logged.
+drop table if exists private.test_race_log;
+create table private.test_race_log (run text, sql_state text);
+create temp table cart_racers as
+select pg_temp.new_user('cartracer' || g) as user_id from generate_series(1, 10) g;
+select pg_temp.add_to_cart(user_id, 'ONHAND-' || :'run', 1) from cart_racers;
+
+create function pg_temp.logged(p_sql text, p_run text)
+returns text
+language sql
+immutable
+as $$
+  select format($f$do $d$ begin perform %s; exception when deadlock_detected or serialization_failure then
+    insert into private.test_race_log values (%L, sqlstate); when others then null; end $d$ $f$, p_sql, p_run)
+$$;
+
+select pg_temp.race(array_agg(s))
+  from cart_racers r,
+       lateral (values
+         (pg_temp.logged(format('public.place_order(%L, %L, %L::jsonb, %L, null)', r.user_id, gen_random_uuid(),
+                                pg_temp.address(), pg_temp.courier(:'run')), :'run')),
+         (pg_temp.logged(format('public.cart_set_item(%L, %L, 3)', r.user_id, pg_temp.variant('ONHAND-' || :'run')), :'run')),
+         (pg_temp.logged(format('public.cart_set_item(%L, %L, 1, true)', r.user_id, pg_temp.variant('LAST-' || :'run')), :'run')),
+         (pg_temp.logged(format('public.cart_remove_item(%L, %L)', r.user_id, pg_temp.variant('ONHAND-' || :'run')), :'run'))
+       ) as x (s);
+
+select is((select count(*) from private.test_race_log where run = :'run'), 0::bigint,
+  'cart functions racing checkouts never deadlock');
+select is(
+  (select count(*) from public.order_items oi join public.orders o on o.id = oi.order_id
+     join public.stock_holds h on h.order_item_id = oi.id
+    where o.user_id in (select user_id from cart_racers) and h.qty <> oi.qty),
+  0::bigint,
+  'every order line placed during the cart race is fully held');
+drop table private.test_race_log;
+
 -- All invariants after the races ---------------------------------------------------------------
 select is(pg_temp.inv1_violations(), 0::bigint, 'invariant 1 holds after the races');
 select is(pg_temp.inv2_violations(), 0::bigint, 'invariant 2 holds after the races');
