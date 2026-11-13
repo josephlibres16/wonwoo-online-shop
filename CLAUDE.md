@@ -6,7 +6,21 @@ K-pop merch shop for the Philippines: pre-orders and on-hand items, paid by bank
 
 - `docs/feature-spec.md` — full feature spec (pages, roles, order status flow, MVP vs phase 2). Read the relevant section before building a feature.
 - `docs/build-plan.md` — build phases in order, with the model and effort for each.
-- `docs/design/` — Concept D (Marketplace) mockup PNGs. Match these when building UI.
+- `docs/design/` — Concept D (Marketplace) mockups. Match these when building UI:
+  - `home.webp` — top strip, header, category sidebar, hero, trust strip, cut-off countdown, shop by artist, best sellers, footer
+  - `product-page.webp` — gallery, badges, version picker, pre-order countdown box, POB bar, quantity + limit, info cards, tabs
+  - `checkout.webp` — step indicator, shipping form, bank accounts with copy, receipt upload, order summary
+  - `account-my-orders.webp` — account sidebar, status filter tabs, order cards with status badges and actions
+  - `admin-payment-verification.webp` — dark admin sidebar, stat cards, queue tabs and table, detail panel with approve / reject
+
+## Design notes (from the mockups; colours are approximate, confirm when building the design system)
+
+- Primary pink ~`#D63B63` (header, buttons, prices, active states); light pink tints for selected items and card backgrounds.
+- Near-black ~`#231F20` for the top strip, Search button, admin sidebar and active filter chips.
+- Page background light grey ~`#F4F2F3`; white rounded cards with soft borders.
+- Status colours: green = verified / amount matches / approve, amber = under review / ref. no. used before, red = rejected / short, blue = shipped, grey = awaiting payment.
+- Clean sans-serif (Inter-like), heavy bold headings.
+- Where a mockup and `docs/feature-spec.md` differ, the spec wins (e.g. checkout uses region / province / city / barangay dropdowns, not a free-text City / Province field). Bank account names and numbers in the mockups are placeholders; real ones come from admin settings.
 
 ## Stack
 
