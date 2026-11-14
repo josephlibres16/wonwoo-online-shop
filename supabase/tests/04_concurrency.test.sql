@@ -36,9 +36,9 @@ begin
 end;
 $$;
 
--- Invariant 3: 20 customers race for the last unit ----------------------------------------------
+-- Invariant 3: 50 customers race for the last unit ----------------------------------------------
 create temp table racers as
-select pg_temp.new_user('racer' || g) as user_id from generate_series(1, 20) g;
+select pg_temp.new_user('racer' || g) as user_id from generate_series(1, 50) g;
 select pg_temp.add_to_cart(user_id, 'LAST-' || :'run', 1) from racers;
 
 select pg_temp.race(array_agg(format(
@@ -47,11 +47,11 @@ select pg_temp.race(array_agg(format(
 from racers;
 
 select is((select count(*) from public.order_items where sku = 'LAST-' || :'run'), 1::bigint,
-  'invariant 3: 20 parallel checkouts for the last unit -> exactly one order');
+  'invariant 3: 50 parallel checkouts for the last unit -> exactly one order');
 select is((select stock_reserved from public.variant_stock where variant_id = pg_temp.variant('LAST-' || :'run')), 1,
   'invariant 3: exactly one unit reserved');
-select is((select count(*) from public.cart_items where variant_id = pg_temp.variant('LAST-' || :'run')), 19::bigint,
-  'invariant 3: the 19 losers keep their carts');
+select is((select count(*) from public.cart_items where variant_id = pg_temp.variant('LAST-' || :'run')), 49::bigint,
+  'invariant 3: the 49 losers keep their carts');
 
 -- Invariant 4 + 8: one customer, 10 parallel checkouts (5 share an idempotency key) --------------
 select pg_temp.new_user('greedy') as greedy \gset

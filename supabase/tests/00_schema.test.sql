@@ -2,7 +2,7 @@
 begin;
 \ir fixtures/setup.psql
 
-select plan(12);
+select plan(15);
 
 select is(
   (select count(*) from pg_tables where schemaname = 'public' and not rowsecurity),
@@ -89,6 +89,31 @@ select is(
   (select count(*) from cron.job where jobname in ('expire-unpaid-orders', 'queue-payment-reminders')),
   2::bigint,
   'both pg_cron jobs are scheduled');
+
+select is(
+  (select count(*) from information_schema.columns
+    where table_schema = 'public'
+      and (data_type in ('real', 'double precision', 'numeric', 'money')
+           or (column_name like '%centavos%' and data_type not in ('integer', 'bigint')))),
+  0::bigint,
+  'money is integer centavos: no float, numeric or money column, and every *_centavos column is an integer');
+
+-- Staff-only data lives in staff-only tables: every read policy on them requires staff.
+select is(
+  (select count(*) from pg_policies
+    where schemaname = 'public'
+      and tablename in ('variant_stock', 'stock_holds', 'pob_claims', 'payment_checks', 'receipts', 'order_notes')
+      and qual not like '%is_staff%'),
+  0::bigint,
+  'staff-only tables are readable by staff only (RLS policies all call is_staff)');
+
+select is(
+  (select count(*) from pg_tables t
+    where schemaname = 'public'
+      and tablename in ('variant_stock', 'payment_checks', 'receipts', 'order_notes')
+      and not exists (select 1 from pg_policies p where p.schemaname = 'public' and p.tablename = t.tablename)),
+  0::bigint,
+  'staff-only tables each have an explicit staff read policy');
 
 select * from finish();
 rollback;
