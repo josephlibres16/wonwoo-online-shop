@@ -281,19 +281,22 @@ export const productFieldsSchema = z.object({
   tags: z
     .array(z.string().trim().min(1).max(40))
     .max(30)
-    .default([])
     .transform((tags) => [...new Set(tags)]),
-  is_limited: z.boolean().default(false),
-  counts_toward_charts: z.boolean().default(false),
+  is_limited: z.boolean(),
+  counts_toward_charts: z.boolean(),
   release_date: z.iso
     .date()
     .nullish()
     .transform((v) => v ?? null),
 });
-export const createProductInputSchema = productFieldsSchema.refine(
-  (v) => v.type === 'onhand' || v.batch_id !== null,
-  { path: ['batch_id'], message: 'A pre-order needs a batch' },
-);
+// No `.default()` anywhere in these field schemas: inside `.partial()` (PATCH) a default would
+// silently reset a field that was not sent. The API fills the create-time defaults itself.
+export const createProductInputSchema = productFieldsSchema
+  .partial({ tags: true, is_limited: true, counts_toward_charts: true })
+  .refine((v) => v.type === 'onhand' || v.batch_id !== null, {
+    path: ['batch_id'],
+    message: 'A pre-order needs a batch',
+  });
 export const updateProductInputSchema = productFieldsSchema
   .partial()
   .refine((v) => Object.keys(v).length > 0, { message: 'Nothing to change' });
@@ -379,9 +382,9 @@ export const batchFieldsSchema = z.object({
   cutoff_at: isoDate,
   eta_text: optionalText(100),
   /** `arrived` is set only by mark-arrived. */
-  status: z.enum(['open', 'closed', 'ordered']).default('open'),
+  status: z.enum(['open', 'closed', 'ordered']),
 });
-export const createBatchInputSchema = batchFieldsSchema;
+export const createBatchInputSchema = batchFieldsSchema.partial({ status: true });
 export const updateBatchInputSchema = batchFieldsSchema
   .partial()
   .refine((v) => Object.keys(v).length > 0, { message: 'Nothing to change' });
