@@ -5,6 +5,8 @@ import { adminRouter } from './modules/admin/routes.js';
 import { cartRouter } from './modules/cart/routes.js';
 import { catalogRouter } from './modules/catalog/routes.js';
 import { checkoutRouter } from './modules/checkout/routes.js';
+import type { EmailSender } from './lib/email/sender.js';
+import { jobsRouter } from './modules/jobs/routes.js';
 import { healthRouter } from './modules/health/routes.js';
 import { meRouter } from './modules/me/routes.js';
 import { ordersRouter } from './modules/orders/routes.js';
@@ -13,7 +15,7 @@ import { siteRouter } from './modules/site/routes.js';
 
 // Builds the Express app without listening, so it can also be used as a Vercel Function entry.
 // Keep it stateless: no in-memory state between requests, no local disk.
-export function createApp() {
+export function createApp(opts: { emailSender?: EmailSender } = {}) {
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json({ limit: '100kb' }));
@@ -28,6 +30,7 @@ export function createApp() {
   app.use('/api/v1', checkoutRouter);
   app.use('/api/v1', ordersRouter);
   app.use('/api/v1', adminRouter);
+  app.use('/api/v1', jobsRouter({ emailSender: opts.emailSender }));
 
   app.use(notFound);
   app.use(errorHandler);
