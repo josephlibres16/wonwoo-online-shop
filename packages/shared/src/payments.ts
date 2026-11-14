@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { placedOrderSchema } from './checkout.js';
+import { orderStatusSchema, placedOrderSchema } from './checkout.js';
 import { centavosSchema } from './money.js';
 
 // Receipt upload and payments (architecture §8, phase 7). The file goes from the browser straight to
@@ -104,11 +104,34 @@ export const orderDetailSchema = placedOrderSchema.extend({
 });
 export type OrderDetail = z.infer<typeof orderDetailSchema>;
 
-export const orderDetailResponseSchema = z.object({ order: orderDetailSchema });
+/** One step of an order's history (order_events), as its customer sees it. */
+export const customerOrderEventSchema = z.object({
+  /** Null for the first event ("Order placed"). */
+  fromStatus: orderStatusSchema.nullable(),
+  toStatus: orderStatusSchema,
+  note: z.string().nullable(),
+  createdAt: z.string(),
+});
+export type CustomerOrderEvent = z.infer<typeof customerOrderEventSchema>;
+
+/** The order as its customer reads it on the order page: detail plus timeline and actions. */
+export const customerOrderSchema = orderDetailSchema.extend({
+  events: z.array(customerOrderEventSchema),
+  trackingNumber: z.string().nullable(),
+  shippedAt: z.string().nullable(),
+  deliveredAt: z.string().nullable(),
+  /** Unpaid and cancellable by the customer (A5: nothing approved yet). */
+  canCancel: z.boolean(),
+  /** Shipped: the customer can confirm "Order received". */
+  canMarkReceived: z.boolean(),
+});
+export type CustomerOrder = z.infer<typeof customerOrderSchema>;
+
+export const orderDetailResponseSchema = z.object({ order: customerOrderSchema });
 
 export const submitPaymentResultSchema = z.object({
   paymentId: z.string(),
-  order: orderDetailSchema,
+  order: customerOrderSchema,
 });
 export type SubmitPaymentResult = z.infer<typeof submitPaymentResultSchema>;
 

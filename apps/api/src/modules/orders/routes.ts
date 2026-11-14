@@ -2,28 +2,35 @@ import { randomUUID } from 'node:crypto';
 import { Router, type Request, type RequestHandler } from 'express';
 import { z } from 'zod';
 import {
+  ORDERS_PAGE_SIZE,
+  ORDER_FILTER_STATUSES,
   orderDetailResponseSchema,
+  orderFilterOf,
+  orderListQuerySchema,
+  orderListSchema,
   receiptLinkSchema,
   receiptMimeTypeSchema,
   receiptUploadInputSchema,
   receiptUploadSchema,
   submitPaymentInputSchema,
   submitPaymentResultSchema,
-  type OrderDetail,
+  type CustomerOrder,
+  type OrderFilter,
 } from '@wonwoo/shared';
 import { serviceClient } from '../../db/serviceClient.js';
 import { userClient } from '../../db/userClient.js';
-import { mapDbError } from '../../lib/dbErrors.js';
+import { mapDbError, throwIfDbError } from '../../lib/dbErrors.js';
 import { parseRequest } from '../../lib/parseRequest.js';
 import { ReceiptFileError, inspectReceipt } from '../../lib/receiptFile.js';
 import { RECEIPTS_BUCKET, RECEIPT_LINK_SECONDS, withoutOrigin } from '../../lib/storage.js';
 import { authenticate, getAuth, requireNotBlocked } from '../../middleware/auth.js';
 import { HttpError } from '../../middleware/errorHandler.js';
 import {
-  ORDER_DETAIL_SELECT,
+  CUSTOMER_ORDER_SELECT,
+  customerOrderRowSchema,
   lateUploadDays,
-  orderDetailRowSchema,
-  toOrderDetail,
+  toCustomerOrder,
+  toOrderSummary,
 } from './view.js';
 
 // Orders and receipt upload (architecture §8, §9; phase 7). Reads run as the caller. The receipt file
@@ -47,10 +54,10 @@ const receiptPath = (orderId: string, userId: string, uploadId: string) =>
 async function loadOrder(
   req: Request,
   by: { id: string } | { orderNumber: string },
-): Promise<OrderDetail | null> {
+): Promise<CustomerOrder | null> {
   const query = userClient(req)
     .from('orders')
-    .select(ORDER_DETAIL_SELECT)
+    .select(CUSTOMER_ORDER_SELECT)
     .eq('user_id', getAuth(req).userId);
   const [{ data, error }, days] = await Promise.all([
     'id' in by
@@ -59,7 +66,7 @@ async function loadOrder(
     lateUploadDays(req),
   ]);
   if (error) throw error;
-  return data ? toOrderDetail(orderDetailRowSchema.parse(data), days) : null;
+  return data ? toCustomerOrder(customerOrderRowSchema.parse(data), days) : null;
 }
 
 /** `:id` must be a uuid; anything else is simply not one of the caller's orders. */
@@ -69,6 +76,54 @@ function orderIdParam(req: Request): string {
   return id.data;
 }
 
+// --- My orders: the list with status tabs, read as the caller --------------------------------------
+
+ordersRouter.get('/orders', authenticate, noStore, async (req, res) => {
+  const { status, page } = parseRequest(orderListQuerySchema, req.query);
+  const { userId } = getAuth(req);
+  const db = userClient(req);
+
+  // Tab counts: a light read of every status the customer has (orders per customer stay small).
+  const { data: all, error: countError } = await db
+    .from('orders')
+    .select('status')
+    .eq('user_id', userId);
+  if (countError) throw countError;
+  const counts: Record<OrderFilter, number> = {
+    all: 0,
+    to_pay: 0,
+    under_review: 0,
+    processing: 0,
+    shipped: 0,
+    delivered: 0,
+    cancelled: 0,
+  };
+  for (const row of all ?? []) {
+    counts.all += 1;
+    counts[orderFilterOf(row.status)] += 1;
+  }
+
+  const from = (page - 1) * ORDERS_PAGE_SIZE;
+  let query = db
+    .from('orders')
+    .select(CUSTOMER_ORDER_SELECT)
+    .eq('user_id', userId)
+    .order('placed_at', { ascending: false })
+    .range(from, from + ORDERS_PAGE_SIZE - 1);
+  if (status !== 'all') query = query.in('status', ORDER_FILTER_STATUSES[status]);
+  const [{ data, error }, days] = await Promise.all([query, lateUploadDays(req)]);
+  if (error) throw error;
+
+  res.json(
+    orderListSchema.parse({
+      orders: (data ?? []).map((row) => toOrderSummary(customerOrderRowSchema.parse(row), days)),
+      counts,
+      page,
+      pageCount: Math.max(1, Math.ceil(counts[status] / ORDERS_PAGE_SIZE)),
+    }),
+  );
+});
+
 ordersRouter.get('/orders/:orderNumber', authenticate, noStore, async (req, res) => {
   const orderNumber = z
     .string()
@@ -77,6 +132,40 @@ ordersRouter.get('/orders/:orderNumber', authenticate, noStore, async (req, res)
   const order = orderNumber.success
     ? await loadOrder(req, { orderNumber: orderNumber.data })
     : null;
+  if (!order) throw notFound();
+  res.json(orderDetailResponseSchema.parse({ order }));
+});
+
+// --- cancel an unpaid order, confirm receipt ----------------------------------------------------------
+
+// Ownership is checked as the caller (another customer's order is a 404). The database decides the
+// rest: cancel_order refuses an order that is not awaiting payment, and (A5) one with money approved.
+ordersRouter.post('/orders/:id/cancel', authenticate, noStore, async (req, res) => {
+  const orderId = orderIdParam(req);
+  if (!(await loadOrder(req, { id: orderId }))) throw notFound();
+  const { error } = await serviceClient().rpc('cancel_order', {
+    p_actor_id: getAuth(req).userId,
+    p_order_id: orderId,
+    p_reason: 'Cancelled by customer',
+  });
+  throwIfDbError(error);
+  const order = await loadOrder(req, { id: orderId });
+  if (!order) throw notFound();
+  res.json(orderDetailResponseSchema.parse({ order }));
+});
+
+// "Order received": set_order_status lets the customer make this one move (shipped to delivered).
+ordersRouter.post('/orders/:id/received', authenticate, noStore, async (req, res) => {
+  const orderId = orderIdParam(req);
+  if (!(await loadOrder(req, { id: orderId }))) throw notFound();
+  const { error } = await serviceClient().rpc('set_order_status', {
+    p_actor_id: getAuth(req).userId,
+    p_order_id: orderId,
+    p_to_status: 'delivered',
+    p_note: 'Confirmed received by customer',
+  });
+  throwIfDbError(error);
+  const order = await loadOrder(req, { id: orderId });
   if (!order) throw notFound();
   res.json(orderDetailResponseSchema.parse({ order }));
 });

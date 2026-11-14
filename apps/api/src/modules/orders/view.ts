@@ -1,6 +1,13 @@
 import type { Request } from 'express';
 import { z } from 'zod';
-import { formatAddress, type OrderDetail, type Payment, type PlacedOrder } from '@wonwoo/shared';
+import {
+  formatAddress,
+  type CustomerOrder,
+  type OrderDetail,
+  type OrderSummary,
+  type Payment,
+  type PlacedOrder,
+} from '@wonwoo/shared';
 import { userClient } from '../../db/userClient.js';
 import { toOne } from '../catalog/mappers.js';
 
@@ -69,6 +76,26 @@ export const orderDetailRowSchema = orderRowSchema.extend({
   payments: z.array(paymentRowSchema),
 });
 type OrderDetailRow = z.infer<typeof orderDetailRowSchema>;
+
+/** What the customer's own pages read: the detail plus the timeline and tracking (phase 10). */
+export const CUSTOMER_ORDER_SELECT =
+  `${ORDER_DETAIL_SELECT}, tracking_number, shipped_at, delivered_at, ` +
+  'events:order_events(from_status, to_status, note, created_at)';
+
+export const customerOrderRowSchema = orderDetailRowSchema.extend({
+  tracking_number: z.string().nullable(),
+  shipped_at: z.string().nullable(),
+  delivered_at: z.string().nullable(),
+  events: z.array(
+    z.object({
+      from_status: z.string().nullable(),
+      to_status: z.string(),
+      note: z.string().nullable(),
+      created_at: z.string(),
+    }),
+  ),
+});
+type CustomerOrderRow = z.infer<typeof customerOrderRowSchema>;
 
 const str = (v: unknown) => (typeof v === 'string' ? v : null);
 
@@ -195,5 +222,55 @@ export function toOrderDetail(o: OrderDetailRow, lateUploadDays: number): OrderD
     pendingCentavos,
     canPay,
     lateUpload: late,
+  };
+}
+
+/** A customer may cancel only while nothing is approved and no receipt waits for review (A5). */
+export const customerCanCancel = (o: { status: string; paid_centavos: number }) =>
+  (o.status === 'awaiting_payment' || o.status === 'receipt_rejected') && o.paid_centavos === 0;
+
+export function toCustomerOrder(o: CustomerOrderRow, lateUploadDays: number): CustomerOrder {
+  return {
+    ...toOrderDetail(o, lateUploadDays),
+    events: [...o.events]
+      .sort((x, y) => x.created_at.localeCompare(y.created_at))
+      .map((e) => ({
+        fromStatus: e.from_status as CustomerOrder['status'] | null,
+        toStatus: e.to_status as CustomerOrder['status'],
+        note: e.note,
+        createdAt: e.created_at,
+      })),
+    trackingNumber: o.tracking_number,
+    shippedAt: o.shipped_at,
+    deliveredAt: o.delivered_at,
+    canCancel: customerCanCancel(o),
+    canMarkReceived: o.status === 'shipped',
+  };
+}
+
+export function toOrderSummary(o: CustomerOrderRow, lateUploadDays: number): OrderSummary {
+  const d = toCustomerOrder(o, lateUploadDays);
+  const rejected = [...d.payments].reverse().find((p) => p.status === 'rejected');
+  return {
+    id: d.id,
+    orderNumber: d.orderNumber,
+    kind: d.kind,
+    batch: d.batch,
+    status: d.status,
+    placedAt: d.placedAt,
+    totalCentavos: d.totalCentavos,
+    paidCentavos: d.paidCentavos,
+    balanceCentavos: d.balanceCentavos,
+    paymentDueAt: d.paymentDueAt,
+    courierName: d.courierName,
+    trackingNumber: d.trackingNumber,
+    rejectReason: d.status === 'receipt_rejected' ? (rejected?.rejectReason ?? null) : null,
+    canPay: d.canPay,
+    partPaid: d.paidCentavos > 0 && d.balanceCentavos > 0,
+    items: d.items.map((i) => ({
+      productName: i.productName,
+      variantName: i.variantName,
+      qty: i.qty,
+    })),
   };
 }

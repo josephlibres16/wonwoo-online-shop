@@ -30,6 +30,7 @@ const statusByCode: Record<string, number> = {
   STOCK_BELOW_RESERVED: 409,
   ORDER_PART_PAID: 409,
   NO_HARD_DELETE: 409,
+  ACCOUNT_HAS_OPEN_ORDERS: 409,
   // Not allowed for this account.
   SELF_REVIEW: 403,
   CONSENT_REQUIRED: 403,
