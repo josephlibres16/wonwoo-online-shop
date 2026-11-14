@@ -16,6 +16,9 @@ const paths = {
   bolt: 'M13 3 5 13h6l-1 8 8-10h-6l1-8Z',
   truck: 'M3 6h11v9H3V6Zm11 3h4l3 3v3h-7V9ZM7 18a1.5 1.5 0 1 0 0-.01M17 18a1.5 1.5 0 1 0 0-.01',
   star: 'm12 4 2.5 5 5.5.8-4 3.9.9 5.5-4.9-2.6L7.1 19.2 8 13.7 4 9.8 9.5 9 12 4Z',
+  upload: 'M12 16V4m-5 5 5-5 5 5M5 16v4h14v-4',
+  file: 'M7 3h7l5 5v13H7V3Zm7 0v5h5M10 13h6M10 17h6',
+  alert: 'M12 4 3 20h18L12 4Zm0 6v4m0 3v.01',
 } as const;
 
 export type IconName = keyof typeof paths;

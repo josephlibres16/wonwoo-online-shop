@@ -135,7 +135,6 @@ function OrderCard({ order, several }: { order: PlacedOrder; several: boolean })
       </p>
 
       <div className="mt-4 flex flex-wrap gap-3">
-        {/* The receipt upload page is phase 7; the link is final. */}
         <ButtonLink
           to={`/account/orders/${order.orderNumber}?upload=1`}
           className="grow whitespace-nowrap sm:grow-0"

@@ -11,6 +11,7 @@ import { ForgotPasswordPage } from '../pages/ForgotPasswordPage';
 import { HomePage } from '../pages/HomePage';
 import { LoginPage } from '../pages/LoginPage';
 import { NotFoundPage } from '../pages/NotFoundPage';
+import { OrderDetailPage } from '../pages/OrderDetailPage';
 import { OrderPlacedPage } from '../pages/OrderPlacedPage';
 import { ProductPage } from '../pages/ProductPage';
 import { ResetPasswordPage } from '../pages/ResetPasswordPage';
@@ -45,6 +46,15 @@ const shopRoutes: RouteObject[] = [
   { path: '/forgot-password', element: <ForgotPasswordPage /> },
   { path: '/reset-password', element: <ResetPasswordPage /> },
   { path: '/auth/callback', element: <AuthCallbackPage /> },
+  // One order: payments, balance due and receipt upload (phase 7). Phase 10 adds the timeline.
+  {
+    path: '/account/orders/:orderNumber',
+    element: (
+      <RequireAuth>
+        <OrderDetailPage />
+      </RequireAuth>
+    ),
+  },
   // Signed-in customers (and staff). Phase 10 adds orders, addresses and settings under /account.
   {
     path: '/account/*',
