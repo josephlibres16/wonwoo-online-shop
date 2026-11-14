@@ -1,8 +1,11 @@
-import { createBrowserRouter, type RouteObject } from 'react-router-dom';
+import { Navigate, createBrowserRouter, type RouteObject } from 'react-router-dom';
+import { AdminLayout } from '../components/admin/AdminLayout';
 import { SiteLayout } from '../components/layout/SiteLayout';
 import { RequireAuth, RequireRole } from '../features/auth/guards';
 import { AccountPage } from '../pages/AccountPage';
-import { AdminPage } from '../pages/AdminPage';
+import { AuditLogPage } from '../pages/admin/AuditLogPage';
+import { ComingSoonPage } from '../pages/admin/ComingSoonPage';
+import { PaymentsPage } from '../pages/admin/PaymentsPage';
 import { CatalogPage, SearchPage } from '../pages/CatalogPage';
 import { AuthCallbackPage } from '../pages/AuthCallbackPage';
 import { CartPage } from '../pages/CartPage';
@@ -69,16 +72,37 @@ const shopRoutes: RouteObject[] = [
   { path: '*', element: <NotFoundPage /> },
 ];
 
-export const router = createBrowserRouter([
-  { element: <SiteLayout />, children: shopRoutes },
-  // Staff and owners only. The API enforces the same rule on every /admin request. Phase 8 gives
-  // the admin area its own dark sidebar layout, so it sits outside the customer shell.
+// Staff and owners only; the API checks the role again on every /admin request. Phase 9 replaces the
+// "coming soon" sections.
+const adminRoutes: RouteObject[] = [
+  { index: true, element: <Navigate to="payments" replace /> },
+  { path: 'payments', element: <PaymentsPage /> },
   {
-    path: '/admin/*',
+    path: 'audit-log',
     element: (
-      <RequireRole role="staff">
-        <AdminPage />
+      <RequireRole role="owner">
+        <AuditLogPage />
       </RequireRole>
     ),
+  },
+  { path: 'dashboard', element: <ComingSoonPage title="Dashboard" /> },
+  { path: 'orders', element: <ComingSoonPage title="Orders" /> },
+  { path: 'products', element: <ComingSoonPage title="Products" /> },
+  { path: 'batches', element: <ComingSoonPage title="Pre-orders & POB" /> },
+  { path: 'settings', element: <ComingSoonPage title="Settings" /> },
+  { path: '*', element: <ComingSoonPage title="Not found" /> },
+];
+
+export const router = createBrowserRouter([
+  { element: <SiteLayout />, children: shopRoutes },
+  // The admin area has its own dark sidebar layout, outside the customer shell.
+  {
+    path: '/admin',
+    element: (
+      <RequireRole role="staff">
+        <AdminLayout />
+      </RequireRole>
+    ),
+    children: adminRoutes,
   },
 ]);
