@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Lint, types, build, unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run format:check
+      - run: npm run build
+      - run: npm test
+
+  database:
+    name: Database and API integration tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      # The Supabase CLI is the pinned devDependency; Docker is preinstalled on the runner.
+      - name: Start the local Supabase stack
+        run: npx supabase start -x studio
+
+      # Applies the migrations and seed.sql from scratch.
+      - name: Rebuild the database
+        run: npx supabase db reset
+
+      - name: pgTAP tests
+        run: npm run test:db
+
+      # The local stack prints its own demo keys (public, the same on every machine). No secrets.
+      - name: Write apps/api/.env from the local stack
+        run: |
+          npx supabase status -o env > "$RUNNER_TEMP/supabase.env"
+          set -a
+          . "$RUNNER_TEMP/supabase.env"
+          set +a
+          {
+            echo "SUPABASE_URL=$API_URL"
+            echo "SUPABASE_ANON_KEY=$ANON_KEY"
+            echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY"
+          } > apps/api/.env
+
+      - name: API integration tests
+        run: npm run test:integration
+
+      - name: Stop the stack
+        if: always()
+        run: npx supabase stop --no-backup
