@@ -61,7 +61,7 @@ Run from the repo root (Node 22+; npm workspaces `@wonwoo/web`, `@wonwoo/api`, `
 - TypeScript everywhere; request and response shapes are zod schemas in `packages/shared`. No Prisma.
 - **Money is integer centavos** everywhere (DB, API, frontend state). Format to ₱ only for display. Never use floats for money.
 - **Every table has RLS enabled** with explicit policies. Customers read only their own orders, payments, receipts and addresses. New table without RLS = bug.
-- **Stock and POB slot changes happen only inside a database transaction** (row locks or a single SQL function). Holds are taken when an order is placed and released on cancel, unpaid timeout, or receipt rejection (POB). Two buyers must never get the last item.
+- **Stock and POB slot changes happen only inside a database transaction** (row locks or a single SQL function). Holds are taken when an order is placed and released on cancel or unpaid timeout; a rejected receipt keeps the POB slot so the customer can upload again (spec A3). Two buyers must never get the last item.
 - **Per-customer limits count all of the customer's orders**, not just the current cart.
 - **Receipts live only in the private bucket**, opened through short-lived signed URLs for staff. Validate file type and size on the server (JPG, PNG, PDF, max 5 MB).
 - **Every admin action is written to the audit log** (who, what, when).
