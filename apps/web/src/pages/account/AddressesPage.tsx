@@ -205,7 +205,7 @@ export function AddressesPage() {
       <title>My addresses — Wonwoo Online Shop</title>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-3xl font-extrabold">Addresses</h1>
-        {editing === null && list.data && (
+        {editing === null && list.data && list.data.length > 0 && (
           <Button onClick={() => setEditing('new')}>Add an address</Button>
         )}
       </div>
