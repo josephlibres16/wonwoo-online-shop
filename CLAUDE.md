@@ -49,7 +49,10 @@ Run from the repo root (Node 22+; npm workspaces `@wonwoo/web`, `@wonwoo/api`, `
 - Regenerate the PSGC address data (`apps/api/src/lib/psgc/psgc.json`, bundled into the API) after a PSA update: `node scripts/build-psgc.mjs`
 - Build: `npm run build` · Typecheck: `npm run typecheck`
 - Lint: `npm run lint` · Format: `npm run format` (check only: `npm run format:check`)
-- API tests (Node's test runner; the integration part needs the local Supabase stack and `apps/api/.env`, and is skipped without them): `npm test -w @wonwoo/api`. Web tests: TBD (phase 12)
+- Unit tests, no services needed (API, shared and web): `npm test`. Per workspace: `npm run test:unit -w @wonwoo/api`, `npm test -w @wonwoo/shared`, `npm test -w @wonwoo/web` (Vitest + Testing Library)
+- Database tests: `npm run test:db` (same as `npx supabase test db`)
+- API integration tests (need the local Supabase stack and `apps/api/.env`): `npm run test:integration`. `npm test -w @wonwoo/api` runs unit and integration files together and skips the integration ones without the stack
+- What each rule and invariant is proven by, and the contents of the `.env.example` files: `docs/testing.md`. CI: `.github/workflows/ci.yml`
 - Env files: copy each `.env.example` (`apps/api`, `apps/web`) to `.env`; never commit `.env`.
 
 ## Rules
