@@ -5,9 +5,12 @@ import { RequireAuth, RequireRole } from '../features/auth/guards';
 import { AccountPage } from '../pages/AccountPage';
 import { AuditLogPage } from '../pages/admin/AuditLogPage';
 import { AdminOrderDetailPage } from '../pages/admin/AdminOrderDetailPage';
+import { BatchesPage } from '../pages/admin/BatchesPage';
 import { OrdersPage } from '../pages/admin/OrdersPage';
 import { ComingSoonPage } from '../pages/admin/ComingSoonPage';
 import { PaymentsPage } from '../pages/admin/PaymentsPage';
+import { ProductEditorPage } from '../pages/admin/ProductEditorPage';
+import { ProductsPage } from '../pages/admin/ProductsPage';
 import { CatalogPage, SearchPage } from '../pages/CatalogPage';
 import { AuthCallbackPage } from '../pages/AuthCallbackPage';
 import { CartPage } from '../pages/CartPage';
@@ -90,8 +93,10 @@ const adminRoutes: RouteObject[] = [
   { path: 'dashboard', element: <ComingSoonPage title="Dashboard" /> },
   { path: 'orders', element: <OrdersPage /> },
   { path: 'orders/:id', element: <AdminOrderDetailPage /> },
-  { path: 'products', element: <ComingSoonPage title="Products" /> },
-  { path: 'batches', element: <ComingSoonPage title="Pre-orders & POB" /> },
+  { path: 'products', element: <ProductsPage /> },
+  { path: 'products/new', element: <ProductEditorPage /> },
+  { path: 'products/:id', element: <ProductEditorPage /> },
+  { path: 'batches', element: <BatchesPage /> },
   { path: 'settings', element: <ComingSoonPage title="Settings" /> },
   { path: '*', element: <ComingSoonPage title="Not found" /> },
 ];
