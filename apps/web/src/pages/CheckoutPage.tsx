@@ -1,8 +1,6 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
-  PSGC_NO_PROVINCE,
-  addressInputSchema,
   formatAddress,
   formatPeso,
   type Address,
@@ -25,7 +23,12 @@ import {
 import { useAuth } from '../features/auth/context';
 import { useCart } from '../features/cart/context';
 import { groupTitle } from '../features/cart/groups';
-import { AddressForm, emptyAddress, type AddressDraft } from '../features/checkout/AddressForm';
+import {
+  AddressForm,
+  emptyAddress,
+  validateAddress,
+  type AddressDraft,
+} from '../features/checkout/AddressForm';
 import { Stepper } from '../features/checkout/Stepper';
 import { ApiError } from '../lib/api';
 import { getAddresses, getCheckoutPreview, getCouriers, placeOrder } from '../lib/checkout';
@@ -42,19 +45,6 @@ const CART_PROBLEMS = new Set([
   'item_unavailable',
   'cart_empty',
 ]);
-
-function toPayloadAddress(d: AddressDraft) {
-  return {
-    recipient_name: d.recipient_name,
-    mobile: d.mobile,
-    region_code: d.region_code,
-    province_code: d.province_code && d.province_code !== PSGC_NO_PROVINCE ? d.province_code : null,
-    city_code: d.city_code,
-    barangay_code: d.barangay_code,
-    street_line: d.street_line,
-    postal_code: d.postal_code,
-  };
-}
 
 function SavedAddressOption({
   address,
@@ -224,19 +214,14 @@ export function CheckoutPage() {
 
     let address: PlaceOrderInput['address'];
     if (choice === 'new') {
-      const parsed = addressInputSchema.safeParse(toPayloadAddress(draft));
-      if (!parsed.success) {
-        const errs: FieldErrors = {};
-        for (const issue of parsed.error.issues) {
-          const field = issue.path[0] as keyof AddressDraft;
-          errs[field] ??= issue.message;
-        }
+      const checked = validateAddress(draft);
+      if (!checked.ok) {
         // A missing province shows on the city field when the province step is hidden (NCR).
-        setFieldErrors(errs);
+        setFieldErrors(checked.errors);
         setFormError({ message: 'Check the shipping address.', cartProblem: false });
         return;
       }
-      address = parsed.data;
+      address = checked.address;
     }
     setFieldErrors({});
     if (needsConsent && !consent) {

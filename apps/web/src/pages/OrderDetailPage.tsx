@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { formatPeso, type OrderDetail } from '@wonwoo/shared';
+import { formatPeso, type CustomerOrder, type OrderDetail } from '@wonwoo/shared';
 import { LoadError } from '../components/layout/ErrorNotice';
 import {
+  Button,
   ButtonLink,
   Card,
   Countdown,
@@ -12,12 +13,14 @@ import {
   Skeleton,
   useToast,
 } from '../components/ui';
+import { OrderTimeline } from '../features/account/OrderTimeline';
 import { Stepper } from '../features/checkout/Stepper';
 import { PaymentList } from '../features/payments/PaymentList';
 import { ReceiptUploadForm } from '../features/payments/ReceiptUploadForm';
 import { ApiError } from '../lib/api';
 import { getBankAccounts } from '../lib/checkout';
 import { manilaDate } from '../lib/dates';
+import { cancelOrder, markReceived } from '../lib/account';
 import { getOrder } from '../lib/orders';
 import { useAsync } from '../lib/useAsync';
 
@@ -132,7 +135,7 @@ function Summary({ order }: { order: OrderDetail }) {
 /**
  * Spec §9 and §14 (phase 7 part): one order with its payments, balance due and the receipt upload.
  * `?upload=1` (from the order-placed page) shows the checkout steps and scrolls to the form.
- * Phase 10 adds the timeline, cancel and "Order received" here, and the My orders list.
+ * Phase 10 added the timeline, cancel and "Order received".
  */
 export function OrderDetailPage() {
   const { orderNumber = '' } = useParams();
@@ -142,7 +145,10 @@ export function OrderDetailPage() {
   const loaded = useAsync(() => getOrder(orderNumber), `order:${orderNumber}`);
   const banks = useAsync(getBankAccounts, 'bank-accounts');
   // The order returned by a successful submit, until the next load.
-  const [fresh, setFresh] = useState<OrderDetail | null>(null);
+  const [fresh, setFresh] = useState<CustomerOrder | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const [acting, setActing] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [justPaid, setJustPaid] = useState(false);
   const [formKey, setFormKey] = useState(0);
   const formRef = useRef<HTMLDivElement>(null);
@@ -154,6 +160,26 @@ export function OrderDetailPage() {
       formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   }, [fromCheckout, loaded.data]);
+
+  async function act(run: (id: string) => Promise<CustomerOrder>, done: string) {
+    if (!order || acting) return;
+    setActing(true);
+    setActionError(null);
+    try {
+      setFresh(await run(order.id));
+      setConfirming(false);
+      toast(done);
+    } catch (err) {
+      setActionError(
+        err instanceof ApiError
+          ? err.message
+          : 'That did not work. Check your connection and try again.',
+      );
+      if (err instanceof ApiError && err.status === 409) loaded.reload();
+    } finally {
+      setActing(false);
+    }
+  }
 
   if (!order && loaded.loading) {
     return (
@@ -175,6 +201,9 @@ export function OrderDetailPage() {
 
   return (
     <div>
+      <Link to="/account/orders" className="mb-3 inline-block text-sm font-bold text-primary">
+        ← My orders
+      </Link>
       <title>{`Order ${order.orderNumber} — Wonwoo Online Shop`}</title>
       {fromCheckout && (
         <div className="mb-6">
@@ -203,6 +232,19 @@ export function OrderDetailPage() {
           </Notice>
         )}
         <PaymentStatus order={order} />
+        {actionError && <Notice tone="error">{actionError}</Notice>}
+        {order.status === 'shipped' && (
+          <Notice tone="info">
+            Shipped with <strong>{order.courierName ?? 'the courier'}</strong>
+            {order.trackingNumber && (
+              <>
+                {' '}
+                · tracking number <strong>{order.trackingNumber}</strong>
+              </>
+            )}
+            . Tap &ldquo;Order received&rdquo; once it arrives.
+          </Notice>
+        )}
       </div>
 
       <div className="mt-6 grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
@@ -237,6 +279,16 @@ export function OrderDetailPage() {
           )}
 
           <Card>
+            <h2 className="text-xl font-extrabold">Order timeline</h2>
+            <OrderTimeline events={order.events} />
+            {order.trackingNumber && order.status !== 'cancelled' && (
+              <p className="mt-3 rounded-lg bg-info-tint px-3 py-2 text-sm text-info">
+                {order.courierName ?? 'Courier'} · tracking <strong>{order.trackingNumber}</strong>
+              </p>
+            )}
+          </Card>
+
+          <Card>
             <h2 className="text-xl font-extrabold">Payments</h2>
             <div className="mt-3">
               <PaymentList payments={order.payments} />
@@ -246,6 +298,46 @@ export function OrderDetailPage() {
 
         <div className="space-y-4 lg:sticky lg:top-4">
           <Summary order={order} />
+          {order.canMarkReceived && (
+            <Button
+              fullWidth
+              busy={acting}
+              onClick={() => void act(markReceived, 'Thanks! Marked as received')}
+            >
+              Order received
+            </Button>
+          )}
+          {order.canCancel &&
+            (confirming ? (
+              <Card className="space-y-3 border-bad/30">
+                <p className="text-sm font-bold">Cancel this order?</p>
+                <p className="text-sm text-muted">
+                  Your items go back on sale and this cannot be undone. Nothing has been paid yet.
+                </p>
+                <div className="flex gap-2">
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    busy={acting}
+                    onClick={() => void act(cancelOrder, 'Order cancelled')}
+                  >
+                    Yes, cancel order
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={acting}
+                    onClick={() => setConfirming(false)}
+                  >
+                    Keep it
+                  </Button>
+                </div>
+              </Card>
+            ) : (
+              <Button variant="secondary" fullWidth onClick={() => setConfirming(true)}>
+                Cancel order
+              </Button>
+            ))}
           <div className="flex flex-col gap-2 text-center">
             <Link to="/" className="text-sm font-bold text-primary hover:underline">
               Continue shopping

@@ -1,4 +1,4 @@
-import { PSGC_NO_PROVINCE } from '@wonwoo/shared';
+import { PSGC_NO_PROVINCE, addressInputSchema, type Address } from '@wonwoo/shared';
 import { SelectField, TextField } from '../../components/ui';
 import { getBarangays, getCities, getProvinces, getRegions } from '../../lib/checkout';
 import { useAsync } from '../../lib/useAsync';
@@ -26,6 +26,50 @@ export const emptyAddress = (name = '', mobile = ''): AddressDraft => ({
   street_line: '',
   postal_code: '',
 });
+
+/** A saved address as form values (a city with no province becomes the `none` choice). */
+export const addressToDraft = (a: Address): AddressDraft => ({
+  recipient_name: a.recipient_name,
+  mobile: a.mobile,
+  region_code: a.region_code,
+  province_code: a.province_code ?? PSGC_NO_PROVINCE,
+  city_code: a.city_code,
+  barangay_code: a.barangay_code,
+  street_line: a.street_line,
+  postal_code: a.postal_code ?? '',
+});
+
+/** The form values in the shape the API takes. */
+export function toPayloadAddress(d: AddressDraft) {
+  return {
+    recipient_name: d.recipient_name,
+    mobile: d.mobile,
+    region_code: d.region_code,
+    province_code: d.province_code && d.province_code !== PSGC_NO_PROVINCE ? d.province_code : null,
+    city_code: d.city_code,
+    barangay_code: d.barangay_code,
+    street_line: d.street_line,
+    postal_code: d.postal_code,
+  };
+}
+
+export type AddressFieldErrors = Partial<Record<keyof AddressDraft, string>>;
+
+/** Validates the form with the shared schema: the address to send, or the message per field. */
+export function validateAddress(
+  d: AddressDraft,
+):
+  | { ok: true; address: ReturnType<typeof addressInputSchema.parse> }
+  | { ok: false; errors: AddressFieldErrors } {
+  const parsed = addressInputSchema.safeParse(toPayloadAddress(d));
+  if (parsed.success) return { ok: true, address: parsed.data };
+  const errors: AddressFieldErrors = {};
+  for (const issue of parsed.error.issues) {
+    const field = issue.path[0] as keyof AddressDraft;
+    errors[field] ??= issue.message;
+  }
+  return { ok: false, errors };
+}
 
 const none = async () => null;
 

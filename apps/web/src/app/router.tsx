@@ -2,7 +2,11 @@ import { Navigate, createBrowserRouter, type RouteObject } from 'react-router-do
 import { AdminLayout } from '../components/admin/AdminLayout';
 import { SiteLayout } from '../components/layout/SiteLayout';
 import { RequireAuth, RequireRole } from '../features/auth/guards';
-import { AccountPage } from '../pages/AccountPage';
+import { AccountLayout } from '../components/layout/AccountLayout';
+import { AccountComingSoon } from '../pages/account/AccountComingSoon';
+import { AddressesPage } from '../pages/account/AddressesPage';
+import { OrdersPage as AccountOrdersPage } from '../pages/account/OrdersPage';
+import { SettingsPage as AccountSettingsPage } from '../pages/account/SettingsPage';
 import { AuditLogPage } from '../pages/admin/AuditLogPage';
 import { AdminOrderDetailPage } from '../pages/admin/AdminOrderDetailPage';
 import { BatchesPage } from '../pages/admin/BatchesPage';
@@ -57,23 +61,23 @@ const shopRoutes: RouteObject[] = [
   { path: '/forgot-password', element: <ForgotPasswordPage /> },
   { path: '/reset-password', element: <ResetPasswordPage /> },
   { path: '/auth/callback', element: <AuthCallbackPage /> },
-  // One order: payments, balance due and receipt upload (phase 7). Phase 10 adds the timeline.
+  // The customer account area: orders (with the order page), addresses and settings.
   {
-    path: '/account/orders/:orderNumber',
+    path: '/account',
     element: (
       <RequireAuth>
-        <OrderDetailPage />
+        <AccountLayout />
       </RequireAuth>
     ),
-  },
-  // Signed-in customers (and staff). Phase 10 adds orders, addresses and settings under /account.
-  {
-    path: '/account/*',
-    element: (
-      <RequireAuth>
-        <AccountPage />
-      </RequireAuth>
-    ),
+    children: [
+      { index: true, element: <Navigate to="orders" replace /> },
+      { path: 'orders', element: <AccountOrdersPage /> },
+      { path: 'orders/:orderNumber', element: <OrderDetailPage /> },
+      { path: 'addresses', element: <AddressesPage /> },
+      { path: 'settings', element: <AccountSettingsPage /> },
+      { path: 'wishlist', element: <AccountComingSoon title="Wishlist and restock alerts" /> },
+      { path: '*', element: <NotFoundPage /> },
+    ],
   },
   // Component showcase, development builds only.
   ...(import.meta.env.DEV ? [{ path: '/ui', element: <StyleGuidePage /> }] : []),
