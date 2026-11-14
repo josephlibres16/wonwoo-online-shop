@@ -14,6 +14,11 @@ const statusByCode: Record<string, number> = {
   CART_EMPTY: 409,
   STORE_CLOSED: 409,
   ADDRESS_LIMIT: 409,
+  // The order cannot take this payment (submit_payment).
+  RECEIPT_ALREADY_USED: 409,
+  ORDER_CANCELLED: 409,
+  ORDER_CLOSED: 409,
+  LATE_WINDOW_PASSED: 409,
   // Not allowed for this account.
   CONSENT_REQUIRED: 403,
   ACCOUNT_BLOCKED: 403,
@@ -26,6 +31,11 @@ const statusByCode: Record<string, number> = {
   INVALID_QTY: 400,
   INVALID_CART: 400,
   INVALID_IDEMPOTENCY_KEY: 400,
+  INVALID_AMOUNT: 400,
+  REFERENCE_REQUIRED: 400,
+  INVALID_DATE: 400,
+  INVALID_RECEIPT: 400,
+  INVALID_BANK_ACCOUNT: 400,
 };
 
 interface PgError {

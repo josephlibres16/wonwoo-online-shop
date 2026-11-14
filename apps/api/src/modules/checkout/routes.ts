@@ -8,7 +8,6 @@ import {
   checkoutPreviewSchema,
   checkoutResultSchema,
   couriersResponseSchema,
-  formatAddress,
   idempotencyKeySchema,
   placeOrderInputSchema,
   type CheckoutResult,
@@ -22,8 +21,8 @@ import { resolveAddress, type ResolvedAddress } from '../../lib/psgc/index.js';
 import { authenticate, getAuth, requireNotBlocked } from '../../middleware/auth.js';
 import { HttpError } from '../../middleware/errorHandler.js';
 import { ADDRESS_COLUMNS } from '../addresses/routes.js';
-import { toOne } from '../catalog/mappers.js';
 import { buildCartView, loadAccountLines } from '../cart/view.js';
+import { ORDER_SELECT, orderRowSchema, toPlacedOrder } from '../orders/view.js';
 
 // Checkout (architecture §6 place_order, §9). The browser never sends prices or fees; place_order reads
 // them inside its transaction. Reads run as the caller; the order itself is one place_order call.
@@ -130,44 +129,6 @@ checkoutRouter.post('/checkout/preview', authenticate, noStore, async (req, res)
 
 // --- the checkout view (POST /checkout response and GET /checkouts/:id) -------------------------
 
-const ORDER_SELECT =
-  'id, order_number, kind, status, subtotal_centavos, shipping_fee_centavos, packaging_fee_centavos, ' +
-  'total_centavos, paid_centavos, payment_due_at, courier_name, shipping_address, ' +
-  'batch:preorder_batches(name, eta_text), ' +
-  'items:order_items(variant_id, product_name, variant_name, sku, unit_price_centavos, qty, pob_qty, ' +
-  'created_at, product:products(pob:pob_offers(id)))';
-
-const orderRowSchema = z.object({
-  id: z.string(),
-  order_number: z.string(),
-  kind: z.enum(['onhand', 'preorder']),
-  status: z.string(),
-  subtotal_centavos: z.number().int(),
-  shipping_fee_centavos: z.number().int(),
-  packaging_fee_centavos: z.number().int(),
-  total_centavos: z.number().int(),
-  paid_centavos: z.number().int(),
-  payment_due_at: z.string().nullable(),
-  courier_name: z.string().nullable(),
-  shipping_address: z.record(z.string(), z.unknown()),
-  batch: toOne(z.object({ name: z.string(), eta_text: z.string().nullable() })),
-  items: z.array(
-    z.object({
-      variant_id: z.string(),
-      product_name: z.string(),
-      variant_name: z.string(),
-      sku: z.string(),
-      unit_price_centavos: z.number().int(),
-      qty: z.number().int(),
-      pob_qty: z.number().int(),
-      created_at: z.string(),
-      product: toOne(z.object({ pob: toOne(z.object({ id: z.string() })) })),
-    }),
-  ),
-});
-
-const str = (v: unknown) => (typeof v === 'string' ? v : null);
-
 async function loadCheckout(
   req: Request,
   checkoutId: string,
@@ -194,50 +155,7 @@ async function loadCheckout(
     .order('order_number');
   if (ordersError) throw ordersError;
 
-  const orders = (data ?? []).map((raw) => {
-    const o = orderRowSchema.parse(raw);
-    const a = o.shipping_address;
-    return {
-      id: o.id,
-      orderNumber: o.order_number,
-      kind: o.kind,
-      batch:
-        o.kind === 'preorder' && o.batch ? { name: o.batch.name, etaText: o.batch.eta_text } : null,
-      status: o.status,
-      subtotalCentavos: o.subtotal_centavos,
-      shippingFeeCentavos: o.shipping_fee_centavos,
-      packagingFeeCentavos: o.packaging_fee_centavos,
-      totalCentavos: o.total_centavos,
-      paidCentavos: o.paid_centavos,
-      balanceCentavos: Math.max(o.total_centavos - o.paid_centavos, 0),
-      paymentDueAt: o.payment_due_at,
-      courierName: o.courier_name,
-      shippingAddress: {
-        recipient_name: str(a.recipient_name) ?? '',
-        mobile: str(a.mobile) ?? '',
-        line: formatAddress({
-          street_line: str(a.street_line) ?? '',
-          barangay_name: str(a.barangay_name) ?? '',
-          city_name: str(a.city_name) ?? '',
-          province_name: str(a.province_name),
-          region_name: str(a.region_name) ?? '',
-          postal_code: str(a.postal_code),
-        }),
-      },
-      items: [...o.items]
-        .sort((x, y) => x.created_at.localeCompare(y.created_at))
-        .map((i) => ({
-          variantId: i.variant_id,
-          productName: i.product_name,
-          variantName: i.variant_name,
-          sku: i.sku,
-          unitPriceCentavos: i.unit_price_centavos,
-          qty: i.qty,
-          pobQty: i.pob_qty,
-          hasPob: i.pob_qty > 0 || !!i.product?.pob,
-        })),
-    };
-  });
+  const orders = (data ?? []).map((raw) => toPlacedOrder(orderRowSchema.parse(raw)));
 
   return checkoutResultSchema.parse({
     checkoutId: checkout.id,

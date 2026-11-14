@@ -7,6 +7,7 @@ import { catalogRouter } from './modules/catalog/routes.js';
 import { checkoutRouter } from './modules/checkout/routes.js';
 import { healthRouter } from './modules/health/routes.js';
 import { meRouter } from './modules/me/routes.js';
+import { ordersRouter } from './modules/orders/routes.js';
 import { psgcRouter } from './modules/psgc/routes.js';
 
 // Builds the Express app without listening, so it can also be used as a Vercel Function entry.
@@ -23,6 +24,7 @@ export function createApp() {
   app.use('/api/v1', addressesRouter);
   app.use('/api/v1', cartRouter);
   app.use('/api/v1', checkoutRouter);
+  app.use('/api/v1', ordersRouter);
   app.use('/api/v1', adminRouter);
 
   app.use(notFound);
