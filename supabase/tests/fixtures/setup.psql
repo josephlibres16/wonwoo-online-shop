@@ -146,7 +146,7 @@ language sql
 as $$
   select (public.submit_payment(
     p_user, p_order, p_amount, p_ref, current_date, pg_temp.bank(p_run),
-    p_order::text || '/' || gen_random_uuid()::text || '.png', 'image/png', 1000,
+    p_order::text || '/' || p_user::text || '/' || gen_random_uuid()::text || '.png', 'image/png', 1000,
     coalesce(p_sha, encode(extensions.digest(gen_random_uuid()::text, 'sha256'), 'hex')), p_phash
   ) ->> 'payment_id')::uuid
 $$;

@@ -208,10 +208,10 @@ select is(pg_temp.error_code(format('select public.record_refund(%L, %L, 10000, 
 
 -- One upload, one payment ----------------------------------------------------------------------
 select public.submit_payment(:'c1', :'o1', 1000, 'DUP-' || :'run', current_date, pg_temp.bank(:'run'),
-                             :'o1' || '/fixed.png', 'image/png', 1000, repeat('b', 64));
+                             :'o1' || '/' || :'c1' || '/fixed.png', 'image/png', 1000, repeat('b', 64));
 select is(pg_temp.error_code(format(
   'select public.submit_payment(%L, %L, 1000, %L, current_date, %L, %L, %L, 1000, %L)',
-  :'c1', :'o1', 'DUP2', pg_temp.bank(:'run'), :'o1' || '/fixed.png', 'image/png', repeat('c', 64))),
+  :'c1', :'o1', 'DUP2', pg_temp.bank(:'run'), :'o1' || '/' || :'c1' || '/fixed.png', 'image/png', repeat('c', 64))),
   'RECEIPT_ALREADY_USED', 'the same upload cannot be submitted twice');
 
 -- Invariants -----------------------------------------------------------------------------------

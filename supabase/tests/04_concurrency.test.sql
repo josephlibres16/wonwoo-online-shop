@@ -87,7 +87,7 @@ select pg_temp.race(
   || array_agg(format(
        'select public.submit_payment(%L, %L, %s, %L, current_date, %L, %L, %L, 1000, %L)',
        user_id, order_id, total_centavos, 'RACE-' || order_id, pg_temp.bank(:'run'),
-       order_id || '/race.png', 'image/png', encode(extensions.digest(order_id::text, 'sha256'), 'hex')))
+       order_id || '/' || user_id || '/race.png', 'image/png', encode(extensions.digest(order_id::text, 'sha256'), 'hex')))
   || array['select public.expire_unpaid_orders()::text'])
 from late_orders;
 
