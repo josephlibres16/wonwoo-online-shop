@@ -233,7 +233,7 @@ Locks the order, then the payment. Refuses if the payment is not pending (two st
 - The audit trigger credits `updated_by` (or `author_id` for `order_notes`). **The API must set `updated_by` on every staff write**, or the change is credited to the previous editor.
 - `profiles.id` has no foreign key to `auth.users`: deleting the login (account deletion) must leave the anonymised profile that orders still reference.
 - Blocked or deleted staff fail `private.is_staff()` at once.
-- The pg_cron ping to `POST /internal/send-emails` is added in phase 11 (it needs the API URL and the cron secret in Vault).
+- The pg_cron ping to `POST /api/v1/jobs/send-emails` was added in phase 11 (migration 22; see §9 "Internal").
 
 ### Invariants the tests in phase 12 must prove
 
@@ -430,9 +430,15 @@ Catalog responses are cached at the CDN (`s-maxage=30, stale-while-revalidate=30
 - **Web:** `/account/*` uses `AccountLayout` (sidebar, a tab strip on phones): `orders`, `orders/:orderNumber`, `addresses`, `settings`, and a "coming soon" wishlist. Email and password changes go through `supabase.auth.updateUser` in the browser after re-checking the current password; an email change takes effect when the confirmation link is opened. `AddressForm` exports `validateAddress`, `toPayloadAddress` and `addressToDraft`, shared by checkout and the addresses page.
 - **Tests:** `account.integration.test.ts` (own orders and addresses only, cancel, cancel refused for another customer / under review / after approval / part-paid, received, deletion refused with open orders and allowed after, no personal details kept, staff cannot delete themselves); pgTAP `11_account`.
 
-### Internal
+### Internal (phase 11)
 
-`POST /internal/send-emails` — drains `email_outbox` through the email provider. Called by pg_cron every minute with a secret header; not reachable without it.
+`POST /api/v1/jobs/send-emails` (`GET` also works, for Vercel Cron) drains `email_outbox`. It is not behind user auth: it needs `Authorization: Bearer <CRON_SECRET>` (compared in constant time; 401 if wrong, 503 if `CRON_SECRET` is not set) and is limited to 30 calls a minute through `check_rate_limit`.
+
+- **Claim / finish:** `claim_emails(limit)` locks due rows with `for update skip locked`, adds one to `attempts` and leases the row for 10 minutes (`send_after`) in the same statement, so two workers never get the same row and a crashed worker only delays its rows. `finish_email` marks the row `sent`, or puts it back with a delay of 5 min × 2^(attempts−1), or marks it `failed` at 5 attempts. An unknown template or a missing recipient fails at once. A crash between sending and `finish_email` means a repeat after the lease (at-least-once).
+- **Providers** (`apps/api/src/lib/email/sender.ts`): `EMAIL_PROVIDER` = `log` (default; prints the mail), `resend` (`RESEND_API_KEY`), `brevo` (`BREVO_API_KEY`) or `mailpit` (local; posts to Mailpit's HTTP send API at `MAILPIT_URL`, default http://127.0.0.1:54324). Also `EMAIL_FROM`, `PUBLIC_SITE_URL` (links in mails) and `CRON_SECRET`. All optional; put them in the API's environment (`apps/api` has no `.env.example`, so add them to your `.env`). A provider without its key falls back to `log` with a warning.
+- **Templates** (`templates.ts`): one per queued name: `order_placed`, `payment_received`, `staff_new_receipt`, `payment_approved`, `payment_balance_due`, `payment_rejected`, `payment_reminder`, `order_cancelled`, `order_arrived`, `order_packed`, `order_shipped`, `order_delivered`, `refund_recorded`. Payloads carry ids only; `worker.ts` loads the order, items, bank accounts and payment with the service client, then renders HTML and text. Every value is escaped; money stays centavos until `formatPeso`. Migration 22 makes `set_order_status` queue `order_packed` and `order_delivered` too.
+- **Cron:** the `send-emails` job runs every minute and calls `private.ping_send_emails()`, which reads `api_url` and `cron_secret` from Vault and calls the route through pg_net; without them it does nothing. Production: `select vault.create_secret('https://<api host>', 'api_url'); select vault.create_secret('<same value as CRON_SECRET>', 'cron_secret');`. Local (API on the host, Docker Desktop): `api_url` = `http://host.docker.internal:3001`. By hand: `curl -X POST -H "Authorization: Bearer $CRON_SECRET" http://localhost:3001/api/v1/jobs/send-emails`. `expire_unpaid_orders` (5 min) and `queue_payment_reminders` (15 min) run inside Postgres and honour `payment_deadline_hours`, `reminder_hours_before` and `staff_alert_email` (empty means no staff alert).
+- **Tests:** `emails.integration.test.ts` (once-only sending, two workers at once, retry and give-up, recovery, unknown template, secret check, reminders once per order, settings, auto-cancel and stock release, no cancel with a receipt waiting), `templates.test.ts`, pgTAP `12_emails`. Not covered: the 503 for an unset secret (the env is read once per process).
 
 ### Cross-cutting
 
@@ -463,5 +469,5 @@ These are the defaults built into this document. Changing one after the migratio
 - **Phase 6** — `place_order`, `cancel_order`, `expire_unpaid_orders`, invariants 1–4 and 8.
 - **Phase 7** — §8, `submit_payment`.
 - **Phase 8** — `review_payment`, `payment_checks`, invariants 5–7.
-- **Phase 11** — `email_outbox`, the pg_cron schedules.
+- **Phase 11** — done: outbox worker, templates, pg_cron ping (§9 "Internal").
 - **Phase 13** — audit against §1, §7 and the invariants.
