@@ -53,14 +53,14 @@ select is((select count(*) from public.artists where slug like '%-' || :'run'), 
 select is((select count(*) from public.pob_offers po join public.products p on p.id = po.product_id
             where p.slug = 'pre-' || :'run'), 1::bigint,
   'anon: sees the POB offer of a published product');
-select is((select count(*) from public.variant_stock), 0::bigint, 'anon: no variant_stock');
-select is((select count(*) from public.bank_accounts), 0::bigint, 'anon: no bank accounts');
+select throws_ok('select count(*) from public.variant_stock', '42501', null, 'anon: no privilege on variant_stock');
+select throws_ok('select count(*) from public.bank_accounts', '42501', null, 'anon: no privilege on bank accounts');
 select is((select count(*) from public.settings where key = 'reminder_hours_before'), 0::bigint,
   'anon: private settings hidden');
 select ok((select count(*) from public.settings where key = 'payment_deadline_hours') = 1,
   'anon: public settings visible');
-select is((select count(*) from public.orders), 0::bigint, 'anon: no orders');
-select is((select count(*) from public.profiles), 0::bigint, 'anon: no profiles');
+select throws_ok('select count(*) from public.orders', '42501', null, 'anon: no privilege on orders');
+select throws_ok('select count(*) from public.profiles', '42501', null, 'anon: no privilege on profiles');
 select throws_ok($$insert into public.artists (name, slug) values ('x', 'x-anon')$$, '42501', null,
   'anon: cannot insert');
 select throws_ok(
