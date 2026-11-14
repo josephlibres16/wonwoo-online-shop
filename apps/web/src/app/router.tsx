@@ -4,6 +4,8 @@ import { SiteLayout } from '../components/layout/SiteLayout';
 import { RequireAuth, RequireRole } from '../features/auth/guards';
 import { AccountPage } from '../pages/AccountPage';
 import { AuditLogPage } from '../pages/admin/AuditLogPage';
+import { AdminOrderDetailPage } from '../pages/admin/AdminOrderDetailPage';
+import { OrdersPage } from '../pages/admin/OrdersPage';
 import { ComingSoonPage } from '../pages/admin/ComingSoonPage';
 import { PaymentsPage } from '../pages/admin/PaymentsPage';
 import { CatalogPage, SearchPage } from '../pages/CatalogPage';
@@ -86,7 +88,8 @@ const adminRoutes: RouteObject[] = [
     ),
   },
   { path: 'dashboard', element: <ComingSoonPage title="Dashboard" /> },
-  { path: 'orders', element: <ComingSoonPage title="Orders" /> },
+  { path: 'orders', element: <OrdersPage /> },
+  { path: 'orders/:id', element: <AdminOrderDetailPage /> },
   { path: 'products', element: <ComingSoonPage title="Products" /> },
   { path: 'batches', element: <ComingSoonPage title="Pre-orders & POB" /> },
   { path: 'settings', element: <ComingSoonPage title="Settings" /> },
