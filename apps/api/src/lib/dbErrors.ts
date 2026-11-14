@@ -23,6 +23,13 @@ const statusByCode: Record<string, number> = {
   ALREADY_REVIEWED: 409,
   INVALID_TRANSITION: 409,
   NO_PENDING_PAYMENT: 409,
+  // Fulfilment, refunds and stock (set_order_status, record_refund, set_stock, mark_batch_arrived).
+  BATCH_STILL_OPEN: 409,
+  REFUND_NOT_ALLOWED: 409,
+  REFUND_EXCEEDS_PAID: 409,
+  STOCK_BELOW_RESERVED: 409,
+  ORDER_PART_PAID: 409,
+  NO_HARD_DELETE: 409,
   // Not allowed for this account.
   SELF_REVIEW: 403,
   CONSENT_REQUIRED: 403,
@@ -43,6 +50,11 @@ const statusByCode: Record<string, number> = {
   INVALID_BANK_ACCOUNT: 400,
   INVALID_DECISION: 400,
   REASON_REQUIRED: 400,
+  TRACKING_REQUIRED: 400,
+  COURIER_REQUIRED: 400,
+  INVALID_REFUND: 400,
+  INVALID_STOCK: 400,
+  INVALID_ROLE: 400,
 };
 
 interface PgError {

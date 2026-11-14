@@ -56,6 +56,8 @@ const queueRowSchema = z.object({
   order_number: z.string(),
   order_status: orderStatusSchema,
   total_centavos: z.number().int(),
+  balance_centavos: z.number().int(),
+  pending_total_centavos: z.number().int(),
   customer_name: z.string().nullable(),
   customer_email: z.string().nullable(),
   bank_name: z.string(),
@@ -79,6 +81,8 @@ function toQueueRow(r: z.infer<typeof queueRowSchema>): AdminPaymentRow {
     orderNumber: r.order_number,
     orderStatus: r.order_status,
     totalCentavos: r.total_centavos,
+    balanceCentavos: r.balance_centavos,
+    pendingTotalCentavos: r.pending_total_centavos,
     customerName: r.customer_name,
     customerEmail: r.customer_email,
     bankName: r.bank_name,
@@ -337,7 +341,12 @@ async function loadDetail(req: Request, paymentId: string): Promise<AdminPayment
       reviewedByName: reviewer ? (reviewer.full_name ?? reviewer.email) : null,
     },
     checks: {
-      amountDiffCentavos: checks?.amount_diff_centavos ?? null,
+      // A pending payment is judged with the order's other pending payments against the balance
+      // (same rule as the queue view); a decided one keeps its upload-time check.
+      amountDiffCentavos:
+        payment.status === 'pending'
+          ? orderDetail.pendingCentavos - orderDetail.balanceCentavos
+          : (checks?.amount_diff_centavos ?? null),
       referenceReused: reused
         ? { paymentId: reused.id, orderNumber: reused.order.order_number }
         : null,
@@ -349,7 +358,13 @@ async function loadDetail(req: Request, paymentId: string): Promise<AdminPayment
           }
         : null,
       isLate: checks?.is_late ?? payment.is_late,
-      isFlagged: checks?.is_flagged ?? false,
+      isFlagged:
+        payment.status === 'pending'
+          ? orderDetail.pendingCentavos !== orderDetail.balanceCentavos ||
+            !!reused ||
+            !!duplicate ||
+            (checks?.is_late ?? payment.is_late)
+          : (checks?.is_flagged ?? false),
     },
     receipt: receipt ? { mimeType: receipt.mime_type, sizeBytes: receipt.size_bytes } : null,
     order: {

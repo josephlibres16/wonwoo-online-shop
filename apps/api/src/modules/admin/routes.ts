@@ -1,6 +1,7 @@
 import { Router, type RequestHandler } from 'express';
 import { authenticate, requireRole } from '../../middleware/auth.js';
 import { adminAuditLogRouter } from './auditLog.js';
+import { adminOrdersRouter } from './orders.js';
 import { adminPaymentsRouter } from './payments.js';
 
 // Everything under /admin/* needs a signed-in staff member or owner. Owner-only routes add
@@ -14,4 +15,5 @@ const noStore: RequestHandler = (_req, res, next) => {
 
 adminRouter.use('/admin', authenticate, requireRole('staff'), noStore);
 adminRouter.use(adminPaymentsRouter);
+adminRouter.use(adminOrdersRouter);
 adminRouter.use(adminAuditLogRouter);

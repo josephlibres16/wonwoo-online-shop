@@ -31,7 +31,10 @@ export type AdminPaymentQueueQuery = z.infer<typeof adminPaymentQueueQuerySchema
 
 /** The auto-check results in short form, for the queue's chip (staff-only). */
 export const adminCheckSummarySchema = z.object({
-  /** Declared amount minus the balance due when the receipt came in; null for old rows without checks. */
+  /**
+   * Pending payment: all pending payments on the order minus the balance still owed (negative =
+   * short). Approved or rejected payment: the check taken at upload. Null for rows without checks.
+   */
   amountDiffCentavos: z.number().int().nullable(),
   referenceReused: z.boolean(),
   duplicateReceipt: z.boolean(),
@@ -46,6 +49,10 @@ export const adminPaymentRowSchema = z.object({
   orderNumber: z.string(),
   orderStatus: orderStatusSchema,
   totalCentavos: centavosSchema,
+  /** Total less approved payments. */
+  balanceCentavos: centavosSchema,
+  /** Every pending payment on the order together; a pending row's check compares this to the balance. */
+  pendingTotalCentavos: centavosSchema,
   customerName: z.string().nullable(),
   customerEmail: z.string().nullable(),
   bankName: z.string(),
