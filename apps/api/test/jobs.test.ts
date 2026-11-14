@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { after, before, describe, it } from 'node:test';
 
@@ -11,7 +12,7 @@ process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-not-used';
 delete process.env.CRON_SECRET;
 
 describe('job route without CRON_SECRET', () => {
-  let server: import('node:http').Server;
+  let server: Server;
   let base = '';
 
   before(async () => {
