@@ -28,7 +28,21 @@ values ('Hidden ' || :'run', 'hidden-' || :'run', 'onhand', 'hidden');
 insert into public.products (name, slug, type, status, publish_at)
 values ('Future ' || :'run', 'future-' || :'run', 'onhand', 'published', now() + interval '2 days');
 
+-- The view calls private.product_units_sold for every row, so browser roles need execute on it
+-- (migration 16 revoked it; migration 19 grants it back).
+select ok(
+  has_function_privilege('anon', 'private.product_units_sold(uuid)', 'execute')
+    and has_function_privilege('authenticated', 'private.product_units_sold(uuid)', 'execute'),
+  'anon and authenticated can execute private.product_units_sold'
+);
+
 select pg_temp.as_anon();
+
+select is(
+  (select units_sold from public.catalog_products where slug = 'pre-' || :'run'),
+  0,
+  'a visitor can read units_sold (best-sellers ranking) from the view'
+);
 
 select is(
   (select count(*)::int from public.catalog_products where slug like '%-' || :'run'),
