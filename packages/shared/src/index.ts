@@ -6,3 +6,4 @@ export * from './cart.js';
 export * from './address.js';
 export * from './checkout.js';
 export * from './payments.js';
+export * from './adminPayments.js';

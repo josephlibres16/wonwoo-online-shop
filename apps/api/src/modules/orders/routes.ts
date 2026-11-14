@@ -16,19 +16,21 @@ import { userClient } from '../../db/userClient.js';
 import { mapDbError } from '../../lib/dbErrors.js';
 import { parseRequest } from '../../lib/parseRequest.js';
 import { ReceiptFileError, inspectReceipt } from '../../lib/receiptFile.js';
+import { RECEIPTS_BUCKET, RECEIPT_LINK_SECONDS, withoutOrigin } from '../../lib/storage.js';
 import { authenticate, getAuth, requireNotBlocked } from '../../middleware/auth.js';
 import { HttpError } from '../../middleware/errorHandler.js';
-import { ORDER_DETAIL_SELECT, orderDetailRowSchema, toOrderDetail } from './view.js';
+import {
+  ORDER_DETAIL_SELECT,
+  lateUploadDays,
+  orderDetailRowSchema,
+  toOrderDetail,
+} from './view.js';
 
 // Orders and receipt upload (architecture §8, §9; phase 7). Reads run as the caller. The receipt file
 // never passes through the API (D2): the browser uploads it to the private bucket with a one-time
 // signed link for a path chosen here, then the API reads the stored file back, checks it and calls
 // submit_payment. The receipts bucket has no storage policies: only the service role can touch it.
 export const ordersRouter = Router();
-
-const RECEIPTS_BUCKET = 'receipts';
-/** How long a customer's receipt link works (architecture §8). */
-const RECEIPT_LINK_SECONDS = 120;
 
 const noStore: RequestHandler = (_req, res, next) => {
   res.setHeader('Cache-Control', 'private, no-store');
@@ -40,24 +42,6 @@ const notFound = () => new HttpError(404, 'not_found', 'Order not found');
 /** `{order_id}/{user_id}/{upload_id}`: the only shape submit_payment accepts (migration 17). */
 const receiptPath = (orderId: string, userId: string, uploadId: string) =>
   `${orderId}/${userId}/${uploadId}`;
-
-/** A Supabase signed URL without its origin, for the browser to prefix with its own Supabase URL. */
-function withoutOrigin(signedUrl: string): string {
-  const url = new URL(signedUrl);
-  return `${url.pathname}${url.search}`;
-}
-
-/** Public setting (A6): how many days after an unpaid cancellation a late receipt is accepted. */
-async function lateUploadDays(req: Request): Promise<number> {
-  const { data, error } = await userClient(req)
-    .from('settings')
-    .select('value')
-    .eq('key', 'late_upload_days')
-    .maybeSingle();
-  if (error) throw error;
-  const n = Number(data?.value);
-  return Number.isInteger(n) && n >= 0 ? n : 7;
-}
 
 /** The caller's own order (read as the caller; the user filter also keeps staff to their own). */
 async function loadOrder(

@@ -19,7 +19,12 @@ const statusByCode: Record<string, number> = {
   ORDER_CANCELLED: 409,
   ORDER_CLOSED: 409,
   LATE_WINDOW_PASSED: 409,
+  // Staff review and reinstatement (review_payment, reinstate_order): the state moved on.
+  ALREADY_REVIEWED: 409,
+  INVALID_TRANSITION: 409,
+  NO_PENDING_PAYMENT: 409,
   // Not allowed for this account.
+  SELF_REVIEW: 403,
   CONSENT_REQUIRED: 403,
   ACCOUNT_BLOCKED: 403,
   FORBIDDEN: 403,
@@ -36,6 +41,8 @@ const statusByCode: Record<string, number> = {
   INVALID_DATE: 400,
   INVALID_RECEIPT: 400,
   INVALID_BANK_ACCOUNT: 400,
+  INVALID_DECISION: 400,
+  REASON_REQUIRED: 400,
 };
 
 interface PgError {

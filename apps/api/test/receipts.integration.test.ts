@@ -1,110 +1,31 @@
-import 'dotenv/config';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import type { AddressInfo } from 'node:net';
 import { after, before, describe, it } from 'node:test';
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { RECEIPT_MAX_BYTES } from '@wonwoo/shared';
-import { createApp } from '../src/app.js';
-import { listBarangays, listCities, listRegions } from '../src/lib/psgc/index.js';
 import { dHash, decodeImage, toPgBigint } from '../src/lib/receiptFile.js';
+import { Harness, SUPABASE_URL, stackIsUp, type TestUser } from './harness.js';
 import { pdfBytes, pngBytes } from './images.js';
 
 // Receipt upload against the local Supabase stack (`npx supabase start`) and `apps/api/.env`.
 // Skipped, with a note, when the stack is not reachable. Creates its own throwaway users.
 
-const { SUPABASE_URL = '', SUPABASE_ANON_KEY = '', SUPABASE_SERVICE_ROLE_KEY = '' } = process.env;
-
-async function stackIsUp(): Promise<boolean> {
-  if (!SUPABASE_URL || !SUPABASE_ANON_KEY || !SUPABASE_SERVICE_ROLE_KEY) return false;
-  try {
-    const res = await fetch(`${SUPABASE_URL}/auth/v1/health`, {
-      headers: { apikey: SUPABASE_ANON_KEY },
-      signal: AbortSignal.timeout(3000),
-    });
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
-
 const up = await stackIsUp();
 if (!up)
   console.warn('receipts integration tests skipped: local Supabase or apps/api/.env missing');
 
-interface Customer {
-  id: string;
-  token: string;
-}
-
 describe('receipt upload (integration)', { skip: !up }, () => {
   const run = randomUUID().slice(0, 8);
-  let service: SupabaseClient;
-  let server: ReturnType<ReturnType<typeof createApp>['listen']>;
-  let base = '';
-  let owner: Customer;
-  let other: Customer;
+  const h = new Harness('receipt', run);
+  const api = h.api.bind(h);
+  const objectExists = h.objectExists.bind(h);
+  let owner: TestUser;
+  let other: TestUser;
   let orderId = '';
   let orderTotal = 0;
   let bankAccountId = '';
 
-  async function api(
-    who: Customer | null,
-    method: string,
-    path: string,
-    body?: unknown,
-    headers: Record<string, string> = {},
-  ) {
-    const res = await fetch(`${base}${path}`, {
-      method,
-      headers: {
-        ...(who ? { Authorization: `Bearer ${who.token}` } : {}),
-        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-        ...headers,
-      },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    const json = (await res.json().catch(() => null)) as Record<string, any> | null; // eslint-disable-line @typescript-eslint/no-explicit-any
-    return { status: res.status, json };
-  }
-
-  async function newCustomer(tag: string): Promise<Customer> {
-    const email = `receipt-${tag}-${run}@wonwoo.test`;
-    const password = 'password123';
-    const { data, error } = await service.auth.admin.createUser({
-      email,
-      password,
-      email_confirm: true,
-      user_metadata: { full_name: `Receipt ${tag}`, mobile: '09171234567', consent: true },
-    });
-    if (error) throw error;
-    const anon = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: false } });
-    const { data: login, error: loginError } = await anon.auth.signInWithPassword({
-      email,
-      password,
-    });
-    if (loginError) throw loginError;
-    return { id: data.user.id, token: login.session.access_token };
-  }
-
-  /** Step 1 and 2: a signed link from the API, then the bytes straight to Storage. */
-  async function upload(who: Customer, bytes: Buffer, contentType: string) {
-    const step1 = await api(who, 'POST', `/orders/${orderId}/receipt-uploads`, {
-      content_type: contentType,
-      size_bytes: Math.min(bytes.length, RECEIPT_MAX_BYTES),
-    });
-    assert.equal(step1.status, 201, JSON.stringify(step1.json));
-    const put = await fetch(`${SUPABASE_URL}${step1.json!.signedPath}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': contentType },
-      body: bytes,
-    });
-    return {
-      uploadId: step1.json!.uploadId as string,
-      signedPath: step1.json!.signedPath as string,
-      put,
-    };
-  }
+  const upload = (who: TestUser, bytes: Buffer, contentType: string) =>
+    h.upload(who, orderId, bytes, contentType);
 
   const paymentBody = (uploadId: string, amount: number, ref: string) => ({
     upload_id: uploadId,
@@ -114,69 +35,17 @@ describe('receipt upload (integration)', { skip: !up }, () => {
     bank_account_id: bankAccountId,
   });
 
-  const objectExists = async (path: string) => {
-    const { data } = await service.storage.from('receipts').download(path);
-    return !!data;
-  };
-
   before(async () => {
-    service = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
-    server = createApp().listen(0);
-    await new Promise((resolve) => server.once('listening', resolve));
-    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1`;
-
-    owner = await newCustomer('owner');
-    other = await newCustomer('other');
-
+    await h.start();
+    owner = await h.newUser('owner');
+    other = await h.newUser('other');
     // An order for `owner`, placed through the API like the browser does.
-    const { data: variant, error } = await service
-      .from('product_variants')
-      .select('id, products!inner(type, status)')
-      .eq('is_active', true)
-      .neq('availability', 'sold_out')
-      .eq('products.type', 'onhand')
-      .eq('products.status', 'published')
-      .limit(1)
-      .single();
-    if (error) throw error;
-    assert.equal(
-      (await api(owner, 'POST', '/cart/items', { variantId: variant.id, qty: 1 })).status,
-      200,
-    );
-
-    const ncr = listRegions().find((r) => /NCR|Capital/i.test(r.name))!;
-    const city = listCities(ncr.code, 'none')![0]!;
-    const barangay = listBarangays(city.code)![0]!;
-    const courier = (await api(null, 'GET', '/couriers')).json!.couriers[0];
-    const placed = await api(
-      owner,
-      'POST',
-      '/checkout',
-      {
-        courier_id: courier.id,
-        address: {
-          recipient_name: 'Receipt Owner',
-          mobile: '09171234567',
-          region_code: ncr.code,
-          province_code: null,
-          city_code: city.code,
-          barangay_code: barangay.code,
-          street_line: '1 Test Street',
-          postal_code: null,
-        },
-      },
-      { 'Idempotency-Key': `receipt-test-${run}` },
-    );
-    assert.equal(placed.status, 201, JSON.stringify(placed.json));
-    orderId = placed.json!.orders[0].id;
-    orderTotal = placed.json!.orders[0].totalCentavos;
-    bankAccountId = (await api(owner, 'GET', '/bank-accounts')).json!.bankAccounts[0].id;
+    ({ id: orderId, total: orderTotal } = await h.placeOrder(owner, await h.onhandVariant()));
+    bankAccountId = await h.bankAccount(owner);
   });
 
   after(async () => {
-    await new Promise((resolve) => server?.close(resolve));
+    await h.stop();
   });
 
   it("refuses an upload link for someone else's order", async () => {
@@ -284,7 +153,7 @@ describe('receipt upload (integration)', { skip: !up }, () => {
     assert.equal(order.balanceCentavos, orderTotal, 'nothing approved yet');
     assert.equal(order.canPay, true, 'a short payment leaves room for another');
 
-    const { data } = await service
+    const { data } = await h.service
       .from('receipts')
       .select('mime_type, size_bytes, phash_text:phash::text')
       .eq('payment_id', paymentId)
@@ -337,7 +206,11 @@ describe('receipt upload (integration)', { skip: !up }, () => {
   });
 
   it("the order page is the owner's only", async () => {
-    const { data } = await service.from('orders').select('order_number').eq('id', orderId).single();
+    const { data } = await h.service
+      .from('orders')
+      .select('order_number')
+      .eq('id', orderId)
+      .single();
     assert.equal((await api(other, 'GET', `/orders/${data!.order_number}`)).status, 404);
     const mine = await api(owner, 'GET', `/orders/${data!.order_number}`);
     assert.equal(mine.status, 200);

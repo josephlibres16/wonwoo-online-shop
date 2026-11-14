@@ -1,5 +1,7 @@
+import type { Request } from 'express';
 import { z } from 'zod';
 import { formatAddress, type OrderDetail, type Payment, type PlacedOrder } from '@wonwoo/shared';
+import { userClient } from '../../db/userClient.js';
 import { toOne } from '../catalog/mappers.js';
 
 // How an order reads to its customer: shared by the order-placed page (checkout) and the order page.
@@ -69,6 +71,18 @@ export const orderDetailRowSchema = orderRowSchema.extend({
 type OrderDetailRow = z.infer<typeof orderDetailRowSchema>;
 
 const str = (v: unknown) => (typeof v === 'string' ? v : null);
+
+/** Public setting (A6): how many days after an unpaid cancellation a late receipt is accepted. */
+export async function lateUploadDays(req: Request): Promise<number> {
+  const { data, error } = await userClient(req)
+    .from('settings')
+    .select('value')
+    .eq('key', 'late_upload_days')
+    .maybeSingle();
+  if (error) throw error;
+  const n = Number(data?.value);
+  return Number.isInteger(n) && n >= 0 ? n : 7;
+}
 
 /** Still owed: the order total less approved payments (A1). Pending payments do not count yet. */
 export const balanceDue = (o: { total_centavos: number; paid_centavos: number }) =>

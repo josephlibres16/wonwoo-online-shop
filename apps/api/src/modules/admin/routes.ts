@@ -1,12 +1,17 @@
-import { Router } from 'express';
-import { authenticate, getAuth, requireRole } from '../../middleware/auth.js';
+import { Router, type RequestHandler } from 'express';
+import { authenticate, requireRole } from '../../middleware/auth.js';
+import { adminAuditLogRouter } from './auditLog.js';
+import { adminPaymentsRouter } from './payments.js';
 
-// Everything under /admin/* needs a signed-in staff member or owner. Later phases add their routes
-// to this router; owner-only ones add `requireRole('owner')`.
+// Everything under /admin/* needs a signed-in staff member or owner. Owner-only routes add
+// `requireRole('owner')` themselves. Phase 9 adds orders, products, batches and settings here.
 export const adminRouter = Router();
-adminRouter.use('/admin', authenticate, requireRole('staff'));
 
-// Lets the web app (and tests) check what the guard lets through. Replaced by the real dashboard in phase 8.
-adminRouter.get('/admin/ping', (req, res) => {
-  res.json({ ok: true, role: getAuth(req).role });
-});
+const noStore: RequestHandler = (_req, res, next) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  next();
+};
+
+adminRouter.use('/admin', authenticate, requireRole('staff'), noStore);
+adminRouter.use(adminPaymentsRouter);
+adminRouter.use(adminAuditLogRouter);
