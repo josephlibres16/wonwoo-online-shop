@@ -9,6 +9,7 @@ import { healthRouter } from './modules/health/routes.js';
 import { meRouter } from './modules/me/routes.js';
 import { ordersRouter } from './modules/orders/routes.js';
 import { psgcRouter } from './modules/psgc/routes.js';
+import { siteRouter } from './modules/site/routes.js';
 
 // Builds the Express app without listening, so it can also be used as a Vercel Function entry.
 // Keep it stateless: no in-memory state between requests, no local disk.
@@ -19,6 +20,7 @@ export function createApp() {
 
   app.use('/api/v1', healthRouter);
   app.use('/api/v1', catalogRouter);
+  app.use('/api/v1', siteRouter);
   app.use('/api/v1', psgcRouter);
   app.use('/api/v1', meRouter);
   app.use('/api/v1', addressesRouter);
