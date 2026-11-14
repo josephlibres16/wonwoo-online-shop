@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
+import { useSite } from '../../lib/site';
 import { Icon } from '../ui';
 import { CategoryBar } from './CategoryBar';
 import { Footer } from './Footer';
@@ -13,6 +14,7 @@ export function SiteLayout() {
   const [menuOpen, setMenuOpen] = useState(false);
   const { pathname } = useLocation();
   const categories = useNavCategories();
+  const site = useSite();
 
   // Return to the top whenever the page changes. (The phone menu closes itself through `onNavigate`.)
   useEffect(() => {
@@ -27,24 +29,34 @@ export function SiteLayout() {
       >
         Skip to content
       </a>
-      <TopStrip />
+      <TopStrip announcement={site?.announcement || undefined} />
+      {site?.storeClosed && (
+        <div
+          role="status"
+          className="bg-warn-tint px-4 py-2 text-center text-sm font-semibold text-warn"
+        >
+          The shop is closed for orders right now. You can still browse and check your orders.
+        </div>
+      )}
       <Header menuOpen={menuOpen} onToggleMenu={() => setMenuOpen((open) => !open)} />
       <MobileMenu open={menuOpen} onNavigate={() => setMenuOpen(false)} categories={categories} />
       <CategoryBar categories={categories} />
       <main id="main" className="mx-auto w-full max-w-7xl flex-1 px-4 py-6">
         <Outlet />
       </main>
-      <Footer />
-      {/* Messenger link comes from settings in phase 9. */}
-      <a
-        href="https://m.me/"
-        target="_blank"
-        rel="noreferrer"
-        aria-label="Chat with us on Messenger"
-        className="fixed bottom-4 right-4 z-40 grid size-12 place-items-center rounded-full bg-primary text-white shadow-lg hover:bg-primary-dark"
-      >
-        <Icon name="chat" size={22} />
-      </a>
+      <Footer site={site} />
+      {/* The Messenger link is a shop setting; with none set there is no chat button. */}
+      {site?.messengerUrl && (
+        <a
+          href={site.messengerUrl}
+          target="_blank"
+          rel="noreferrer noopener"
+          aria-label="Chat with us on Messenger"
+          className="fixed bottom-4 right-4 z-40 grid size-12 place-items-center rounded-full bg-primary text-white shadow-lg hover:bg-primary-dark"
+        >
+          <Icon name="chat" size={22} />
+        </a>
+      )}
     </div>
   );
 }

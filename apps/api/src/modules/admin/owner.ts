@@ -109,7 +109,8 @@ async function loadSettings(req: Request): Promise<SettingsFields> {
   throwIfDbError(error);
   const values: Record<string, unknown> = { ...SETTING_DEFAULTS };
   for (const row of data ?? []) {
-    if ((SETTINGS_KEYS as string[]).includes(row.key as string)) values[row.key as string] = row.value;
+    if ((SETTINGS_KEYS as string[]).includes(row.key as string))
+      values[row.key as string] = row.value;
   }
   // A stored value that no longer fits its schema (hand-edited in SQL) falls back to the default
   // for that key instead of breaking the settings page.
@@ -164,7 +165,8 @@ const toBank = (r: z.infer<typeof bankRowSchema>): AdminBankAccount => ({
   isActive: r.is_active,
   sort: r.sort,
 });
-const BANK_COLUMNS = 'id, kind, bank_name, account_name, account_number, instructions, is_active, sort';
+const BANK_COLUMNS =
+  'id, kind, bank_name, account_name, account_number, instructions, is_active, sort';
 const bankNotFound = () => new HttpError(404, 'not_found', 'Account not found');
 
 async function loadBank(req: Request, id: string): Promise<AdminBankAccount | null> {
@@ -197,7 +199,9 @@ adminOwnerRouter.post('/admin/bank-accounts', async (req, res) => {
     .select('id')
     .single();
   throwIfDbError(error);
-  res.status(201).json(adminBankAccountSchema.parse(await loadBank(req, (data as { id: string }).id)));
+  res
+    .status(201)
+    .json(adminBankAccountSchema.parse(await loadBank(req, (data as { id: string }).id)));
 });
 
 adminOwnerRouter.patch('/admin/bank-accounts/:id', async (req, res) => {
@@ -247,7 +251,9 @@ adminOwnerRouter.get('/admin/couriers', async (req, res) => {
     .order('sort')
     .order('name');
   throwIfDbError(error);
-  res.json(adminCouriersSchema.parse({ couriers: z.array(courierRowSchema).parse(data).map(toCourier) }));
+  res.json(
+    adminCouriersSchema.parse({ couriers: z.array(courierRowSchema).parse(data).map(toCourier) }),
+  );
 });
 
 adminOwnerRouter.post('/admin/couriers', async (req, res) => {
@@ -258,7 +264,9 @@ adminOwnerRouter.post('/admin/couriers', async (req, res) => {
     .select('id')
     .single();
   throwIfDbError(error);
-  res.status(201).json(adminCourierSchema.parse(await loadCourier(req, (data as { id: string }).id)));
+  res
+    .status(201)
+    .json(adminCourierSchema.parse(await loadCourier(req, (data as { id: string }).id)));
 });
 
 // A new fee applies to orders placed from now on: placed orders keep the fee they were charged.
@@ -310,7 +318,9 @@ adminOwnerRouter.get('/admin/banners', async (req, res) => {
     .select('id, image_path, link_url, alt, sort, is_active')
     .order('sort');
   throwIfDbError(error);
-  res.json(adminBannersSchema.parse({ banners: z.array(bannerRowSchema).parse(data).map(toBanner) }));
+  res.json(
+    adminBannersSchema.parse({ banners: z.array(bannerRowSchema).parse(data).map(toBanner) }),
+  );
 });
 
 adminOwnerRouter.post('/admin/banners/image-uploads', async (req, res) => {
@@ -322,7 +332,11 @@ adminOwnerRouter.post('/admin/banners', async (req, res) => {
   const input = parseRequest(createBannerInputSchema, req.body);
   const staffId = getAuth(req).userId;
   const id = randomUUID();
-  const path = await storeUploadedPicture(staffId, input.image_upload_id, `banners/${id}/${randomUUID()}`);
+  const path = await storeUploadedPicture(
+    staffId,
+    input.image_upload_id,
+    `banners/${id}/${randomUUID()}`,
+  );
   const { error } = await serviceClient()
     .from('banners')
     .insert({
@@ -350,7 +364,11 @@ adminOwnerRouter.patch('/admin/banners/:id', async (req, res) => {
   const columns = sent(input, ['image_upload_id']);
   let newPath: string | null = null;
   if (input.image_upload_id)
-    newPath = await storeUploadedPicture(staffId, input.image_upload_id, `banners/${id}/${randomUUID()}`);
+    newPath = await storeUploadedPicture(
+      staffId,
+      input.image_upload_id,
+      `banners/${id}/${randomUUID()}`,
+    );
   const { error } = await serviceClient()
     .from('banners')
     .update({ ...columns, ...(newPath ? { image_path: newPath } : {}), updated_by: staffId })
@@ -450,12 +468,19 @@ adminOwnerRouter.post('/admin/staff', async (req, res) => {
   const { data, error } = await userClient(req)
     .from('profiles')
     .select('id')
-    .ilike('email', input.email.replace(/[%_\\]/g, (c) => `\\${c}`))
+    .ilike(
+      'email',
+      input.email.replace(/[%_\\]/g, (c) => `\\${c}`),
+    )
     .is('deleted_at', null)
     .maybeSingle();
   throwIfDbError(error);
   if (!data)
-    throw new HttpError(404, 'account_not_found', 'No account with that email. They need to sign up first.');
+    throw new HttpError(
+      404,
+      'account_not_found',
+      'No account with that email. They need to sign up first.',
+    );
   const { error: roleError } = await serviceClient().rpc('set_staff_role', {
     p_owner_id: getAuth(req).userId,
     p_user_id: data.id,

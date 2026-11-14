@@ -39,7 +39,11 @@ describe('admin orders (integration)', { skip: !up }, () => {
   }
 
   const orderNumber = async (orderId: string) => {
-    const { data, error } = await h.service.from('orders').select('order_number').eq('id', orderId).single();
+    const { data, error } = await h.service
+      .from('orders')
+      .select('order_number')
+      .eq('id', orderId)
+      .single();
     if (error) throw error;
     return data.order_number as string;
   };
@@ -74,7 +78,11 @@ describe('admin orders (integration)', { skip: !up }, () => {
       ['GET', `/admin/orders/${id}`],
       ['POST', `/admin/orders/${id}/status`, { to_status: 'packed' }],
       ['POST', `/admin/orders/${id}/cancel`, {}],
-      ['POST', `/admin/orders/${id}/refunds`, { amount_centavos: 100, method: 'GCash', reason: 'x1' }],
+      [
+        'POST',
+        `/admin/orders/${id}/refunds`,
+        { amount_centavos: 100, method: 'GCash', reason: 'x1' },
+      ],
       ['POST', `/admin/orders/${id}/notes`, { body: 'hello' }],
     ];
     for (const [method, path, body] of routes) {
@@ -98,7 +106,11 @@ describe('admin orders (integration)', { skip: !up }, () => {
     assert.equal(byNumber.status, 200);
     assert.equal(byNumber.json!.rows.length, 1);
     assert.equal(byNumber.json!.rows[0].customerEmail, customer.email);
-    const byEmail = await h.api(staff, 'GET', `/admin/orders?q=${encodeURIComponent(customer.email)}`);
+    const byEmail = await h.api(
+      staff,
+      'GET',
+      `/admin/orders?q=${encodeURIComponent(customer.email)}`,
+    );
     assert.equal(byEmail.json!.rows.length, 1);
     const inTab = await h.api(staff, 'GET', `/admin/orders?tab=processing&q=${number}`);
     assert.equal(inTab.json!.rows.length, 1);
@@ -111,7 +123,14 @@ describe('admin orders (integration)', { skip: !up }, () => {
 
   it('refuses a status change that is not in the §5 table', async () => {
     const { order } = await processingOrder('badmove');
-    for (const to of ['delivered', 'shipped', 'processing', 'under_review', 'cancelled', 'refunded']) {
+    for (const to of [
+      'delivered',
+      'shipped',
+      'processing',
+      'under_review',
+      'cancelled',
+      'refunded',
+    ]) {
       const res = await h.api(staff, 'POST', `/admin/orders/${order.id}/status`, {
         to_status: to,
         tracking_number: 'TRK123',
@@ -170,10 +189,12 @@ describe('admin orders (integration)', { skip: !up }, () => {
     });
     assert.equal(delivered.status, 200);
     assert.equal(delivered.json!.order.status, 'delivered');
-    assert.deepEqual(
-      delivered.json!.events.map((e: Json) => e.toStatus).slice(-4),
-      ['processing', 'packed', 'shipped', 'delivered'],
-    );
+    assert.deepEqual(delivered.json!.events.map((e: Json) => e.toStatus).slice(-4), [
+      'processing',
+      'packed',
+      'shipped',
+      'delivered',
+    ]);
     assert.equal(delivered.json!.events.at(-3).note, 'Boxed');
 
     const rows = await audit('order.status', order.id);
@@ -186,7 +207,13 @@ describe('admin orders (integration)', { skip: !up }, () => {
     const total = order.total;
 
     assert.equal(
-      (await h.api(staff, 'POST', `/admin/orders/${order.id}/refunds`, { amount_centavos: 0, method: 'GCash', reason: 'x' })).status,
+      (
+        await h.api(staff, 'POST', `/admin/orders/${order.id}/refunds`, {
+          amount_centavos: 0,
+          method: 'GCash',
+          reason: 'x',
+        })
+      ).status,
       400,
     );
     const partial = await h.api(staff, 'POST', `/admin/orders/${order.id}/refunds`, {
@@ -256,13 +283,16 @@ describe('admin orders (integration)', { skip: !up }, () => {
       p_order_id: partOrder.id,
       p_reason: null,
     });
-    assert.equal(own.error?.hint, 'ORDER_PART_PAID', 'a customer cannot cancel an order with money on it');
+    assert.equal(
+      own.error?.hint,
+      'ORDER_PART_PAID',
+      'a customer cannot cancel an order with money on it',
+    );
     const byStaff = await h.api(staff, 'POST', `/admin/orders/${partOrder.id}/cancel`, {});
     assert.equal(byStaff.status, 200, JSON.stringify(byStaff.json));
     assert.equal(byStaff.json!.order.status, 'cancelled');
     assert.equal(byStaff.json!.canRefund, true, 'the money still has to be refunded');
   });
-
 
   it('judges several pending payments together against the balance (no false "short")', async () => {
     const customer = await h.newUser('split');
@@ -272,11 +302,19 @@ describe('admin orders (integration)', { skip: !up }, () => {
     const p1 = await h.pay(customer, order.id, uniquePdf(), PDF, first, `SPA-${run}`);
 
     const queueRow = async (paymentId: string) => {
-      const list = await h.api(staff, 'GET', `/admin/payments?tab=all&q=${(await orderNumber(order.id))}`);
+      const list = await h.api(
+        staff,
+        'GET',
+        `/admin/payments?tab=all&q=${await orderNumber(order.id)}`,
+      );
       return (list.json!.rows as Json[]).find((r) => r.id === paymentId)!;
     };
     const alone = await queueRow(p1);
-    assert.equal(alone.checks.amountDiffCentavos, first - order.total, 'alone it is short of the balance');
+    assert.equal(
+      alone.checks.amountDiffCentavos,
+      first - order.total,
+      'alone it is short of the balance',
+    );
     assert.equal(alone.checks.isFlagged, true);
 
     const p2 = await h.pay(customer, order.id, uniquePdf(), PDF, second, `SPB-${run}`);
@@ -292,17 +330,26 @@ describe('admin orders (integration)', { skip: !up }, () => {
     }
 
     // Approving the first leaves a balance equal to the second payment: still no "short".
-    await h.api(staff, 'POST', `/admin/payments/${p1}/approve`, { approved_amount_centavos: first });
+    await h.api(staff, 'POST', `/admin/payments/${p1}/approve`, {
+      approved_amount_centavos: first,
+    });
     const row = await queueRow(p2);
     assert.equal(row.balanceCentavos, second);
     assert.equal(row.checks.amountDiffCentavos, 0);
     const approved = await queueRow(p1);
-    assert.equal(approved.checks.amountDiffCentavos, first - order.total, 'a decided payment keeps its upload-time check');
+    assert.equal(
+      approved.checks.amountDiffCentavos,
+      first - order.total,
+      'a decided payment keeps its upload-time check',
+    );
   });
 
   it('keeps internal notes that only staff see, and audits them', async () => {
     const { customer, order } = await processingOrder('note');
-    assert.equal((await h.api(staff, 'POST', `/admin/orders/${order.id}/notes`, { body: '  ' })).status, 400);
+    assert.equal(
+      (await h.api(staff, 'POST', `/admin/orders/${order.id}/notes`, { body: '  ' })).status,
+      400,
+    );
     const added = await h.api(staff, 'POST', `/admin/orders/${order.id}/notes`, {
       body: 'Called the customer',
     });

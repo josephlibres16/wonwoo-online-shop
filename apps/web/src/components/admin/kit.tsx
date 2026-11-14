@@ -79,7 +79,9 @@ export function PillTabs<T extends string>({
             onClick={() => onChange(t.value)}
             className={cn(
               'shrink-0 rounded-full border px-4 py-1.5 text-sm font-bold transition-colors',
-              active ? 'border-ink bg-ink text-white' : 'border-line bg-white text-ink hover:bg-page',
+              active
+                ? 'border-ink bg-ink text-white'
+                : 'border-line bg-white text-ink hover:bg-page',
             )}
           >
             {t.label}

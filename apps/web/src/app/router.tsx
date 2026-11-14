@@ -11,12 +11,14 @@ import { ComingSoonPage } from '../pages/admin/ComingSoonPage';
 import { PaymentsPage } from '../pages/admin/PaymentsPage';
 import { ProductEditorPage } from '../pages/admin/ProductEditorPage';
 import { ProductsPage } from '../pages/admin/ProductsPage';
+import { SettingsPage } from '../pages/admin/SettingsPage';
 import { CatalogPage, SearchPage } from '../pages/CatalogPage';
 import { AuthCallbackPage } from '../pages/AuthCallbackPage';
 import { CartPage } from '../pages/CartPage';
 import { CheckoutPage } from '../pages/CheckoutPage';
 import { ForgotPasswordPage } from '../pages/ForgotPasswordPage';
 import { HomePage } from '../pages/HomePage';
+import { InfoPage } from '../pages/InfoPage';
 import { LoginPage } from '../pages/LoginPage';
 import { NotFoundPage } from '../pages/NotFoundPage';
 import { OrderDetailPage } from '../pages/OrderDetailPage';
@@ -32,6 +34,7 @@ const shopRoutes: RouteObject[] = [
   { path: '/catalog', element: <CatalogPage /> },
   { path: '/search', element: <SearchPage /> },
   { path: '/products/:slug', element: <ProductPage /> },
+  { path: '/pages/:slug', element: <InfoPage /> },
   { path: '/cart', element: <CartPage /> },
   {
     path: '/checkout',
@@ -97,7 +100,7 @@ const adminRoutes: RouteObject[] = [
   { path: 'products/new', element: <ProductEditorPage /> },
   { path: 'products/:id', element: <ProductEditorPage /> },
   { path: 'batches', element: <BatchesPage /> },
-  { path: 'settings', element: <ComingSoonPage title="Settings" /> },
+  { path: 'settings', element: <SettingsPage /> },
   { path: '*', element: <ComingSoonPage title="Not found" /> },
 ];
 

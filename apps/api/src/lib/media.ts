@@ -92,13 +92,19 @@ export function readPicture(bytes: Buffer): Rgba {
     return decodeImage(bytes, type);
   } catch (err) {
     if (err instanceof ReceiptFileError)
-      throw new HttpError(400, 'unreadable_file', "We couldn't read this picture. Try another file.");
+      throw new HttpError(
+        400,
+        'unreadable_file',
+        "We couldn't read this picture. Try another file.",
+      );
     throw err;
   }
 }
 
 export function encodeJpeg(img: Rgba): Buffer {
-  return Buffer.from(jpeg.encode({ width: img.width, height: img.height, data: img.data }, JPEG_QUALITY).data);
+  return Buffer.from(
+    jpeg.encode({ width: img.width, height: img.height, data: img.data }, JPEG_QUALITY).data,
+  );
 }
 
 /** The three stored files for a prefix like `products/<id>/<image id>`. */

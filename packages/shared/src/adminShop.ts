@@ -586,7 +586,10 @@ export const courierFieldsSchema = z.object({
   is_active: z.boolean(),
   sort: z.number().int().min(0).max(10_000),
 });
-export const createCourierInputSchema = courierFieldsSchema.partial({ is_active: true, sort: true });
+export const createCourierInputSchema = courierFieldsSchema.partial({
+  is_active: true,
+  sort: true,
+});
 export const updateCourierInputSchema = courierFieldsSchema
   .partial()
   .refine((v) => Object.keys(v).length > 0, { message: 'Nothing to change' });
@@ -608,7 +611,10 @@ const linkSchema = z
   .string()
   .trim()
   .max(300)
-  .refine((v) => v === '' || /^(https:\/\/|\/)\S*$/.test(v), 'Use a link starting with https:// or /')
+  .refine(
+    (v) => v === '' || /^(https:\/\/|\/)\S*$/.test(v),
+    'Use a link starting with https:// or /',
+  )
   .nullish()
   .transform((v) => v || null);
 

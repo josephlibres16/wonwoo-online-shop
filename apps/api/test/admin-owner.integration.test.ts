@@ -52,7 +52,11 @@ describe('admin owner settings (integration)', { skip: !up }, () => {
       ['GET', '/admin/settings'],
       ['PUT', '/admin/settings', { announcement: 'x' }],
       ['GET', '/admin/bank-accounts'],
-      ['POST', '/admin/bank-accounts', { kind: 'bank', bank_name: 'x', account_name: 'x', account_number: '1' }],
+      [
+        'POST',
+        '/admin/bank-accounts',
+        { kind: 'bank', bank_name: 'x', account_name: 'x', account_number: '1' },
+      ],
       ['PATCH', `/admin/bank-accounts/${id}`, { bank_name: 'x' }],
       ['GET', '/admin/couriers'],
       ['POST', '/admin/couriers', { name: 'x', fee_centavos: 100 }],
@@ -119,7 +123,10 @@ describe('admin owner settings (integration)', { skip: !up }, () => {
     assert.equal(site.json!.contactEmail, 'hello@wonwoo.test');
     assert.equal(site.json!.messengerUrl, 'https://m.me/wonwoo.shop');
     assert.equal(site.json!.storeClosed, false);
-    assert.ok(!JSON.stringify(site.json).includes('alerts@wonwoo.test'), 'the staff alert email is private');
+    assert.ok(
+      !JSON.stringify(site.json).includes('alerts@wonwoo.test'),
+      'the staff alert email is private',
+    );
     assert.deepEqual(Object.keys(site.json!).sort(), [
       'announcement',
       'contactEmail',
@@ -142,7 +149,11 @@ describe('admin owner settings (integration)', { skip: !up }, () => {
     // A new packaging fee reaches the next checkout preview.
     const rows = await audit('settings', 'announcement');
     assert.ok(rows.some((r) => r.actor_id === owner.id && r.after?.value === announcement));
-    assert.ok((await audit('settings', 'packaging_fee_centavos')).some((r) => r.actor_id === owner.id && r.after?.value === 3500));
+    assert.ok(
+      (await audit('settings', 'packaging_fee_centavos')).some(
+        (r) => r.actor_id === owner.id && r.after?.value === 3500,
+      ),
+    );
 
     // Store closed shows on the site.
     await h.api(owner, 'PUT', '/admin/settings', { store_closed: true });
@@ -163,7 +174,10 @@ describe('admin owner settings (integration)', { skip: !up }, () => {
     assert.equal(bank.status, 201, JSON.stringify(bank.json));
     assert.equal(bank.json!.isActive, true);
     const listed = (await h.api(customer, 'GET', '/bank-accounts')).json!.bankAccounts as Json[];
-    assert.ok(listed.some((b) => b.id === bank.json!.id), 'customers see an active account');
+    assert.ok(
+      listed.some((b) => b.id === bank.json!.id),
+      'customers see an active account',
+    );
 
     const edited = await h.api(owner, 'PATCH', `/admin/bank-accounts/${bank.json!.id}`, {
       account_number: '0917 999 8888',
@@ -174,26 +188,65 @@ describe('admin owner settings (integration)', { skip: !up }, () => {
     const after = (await h.api(customer, 'GET', '/bank-accounts')).json!.bankAccounts as Json[];
     assert.ok(!after.some((b) => b.id === bank.json!.id), 'an inactive account is hidden');
     assert.ok(
-      ((await h.api(owner, 'GET', '/admin/bank-accounts')).json!.bankAccounts as Json[]).some((b) => b.id === bank.json!.id),
+      ((await h.api(owner, 'GET', '/admin/bank-accounts')).json!.bankAccounts as Json[]).some(
+        (b) => b.id === bank.json!.id,
+      ),
     );
-    assert.equal((await h.api(owner, 'POST', '/admin/bank-accounts', { kind: 'cash', bank_name: 'x', account_name: 'x', account_number: '1' })).status, 400);
-    assert.equal((await h.api(owner, 'PATCH', `/admin/bank-accounts/${randomUUID()}`, { bank_name: 'x' })).status, 404);
+    assert.equal(
+      (
+        await h.api(owner, 'POST', '/admin/bank-accounts', {
+          kind: 'cash',
+          bank_name: 'x',
+          account_name: 'x',
+          account_number: '1',
+        })
+      ).status,
+      400,
+    );
+    assert.equal(
+      (await h.api(owner, 'PATCH', `/admin/bank-accounts/${randomUUID()}`, { bank_name: 'x' }))
+        .status,
+      404,
+    );
     const bankAudit = await audit('bank_accounts', bank.json!.id);
-    assert.ok(bankAudit.length >= 2 && bankAudit.every((r) => r.actor_id === owner.id && r.actor_role === 'owner'));
+    assert.ok(
+      bankAudit.length >= 2 &&
+        bankAudit.every((r) => r.actor_id === owner.id && r.actor_role === 'owner'),
+    );
 
-    const courier = await h.api(owner, 'POST', '/admin/couriers', { name: `Courier ${run}`, fee_centavos: 15050 });
+    const courier = await h.api(owner, 'POST', '/admin/couriers', {
+      name: `Courier ${run}`,
+      fee_centavos: 15050,
+    });
     assert.equal(courier.status, 201, JSON.stringify(courier.json));
     assert.equal(courier.json!.feeCentavos, 15050);
-    assert.ok(((await h.api(null, 'GET', '/couriers')).json!.couriers as Json[]).some((c) => c.id === courier.json!.id));
-    assert.equal((await h.api(owner, 'POST', '/admin/couriers', { name: 'Bad', fee_centavos: 100.5 })).status, 400);
-    const cheaper = await h.api(owner, 'PATCH', `/admin/couriers/${courier.json!.id}`, { fee_centavos: 9900, is_active: false });
+    assert.ok(
+      ((await h.api(null, 'GET', '/couriers')).json!.couriers as Json[]).some(
+        (c) => c.id === courier.json!.id,
+      ),
+    );
+    assert.equal(
+      (await h.api(owner, 'POST', '/admin/couriers', { name: 'Bad', fee_centavos: 100.5 })).status,
+      400,
+    );
+    const cheaper = await h.api(owner, 'PATCH', `/admin/couriers/${courier.json!.id}`, {
+      fee_centavos: 9900,
+      is_active: false,
+    });
     assert.equal(cheaper.json!.feeCentavos, 9900);
-    assert.ok(!((await h.api(null, 'GET', '/couriers')).json!.couriers as Json[]).some((c) => c.id === courier.json!.id));
+    assert.ok(
+      !((await h.api(null, 'GET', '/couriers')).json!.couriers as Json[]).some(
+        (c) => c.id === courier.json!.id,
+      ),
+    );
     assert.ok((await audit('couriers', courier.json!.id)).every((r) => r.actor_id === owner.id));
   });
 
   it('banners: a picture is uploaded, resized and shown; it can be replaced and switched off', async () => {
-    const step1 = await h.api(owner, 'POST', '/admin/banners/image-uploads', { content_type: 'image/png', size_bytes: 5000 });
+    const step1 = await h.api(owner, 'POST', '/admin/banners/image-uploads', {
+      content_type: 'image/png',
+      size_bytes: 5000,
+    });
     assert.equal(step1.status, 201);
     const put = await fetch(`${SUPABASE_URL}${step1.json!.signedPath}`, {
       method: 'PUT',
@@ -211,43 +264,73 @@ describe('admin owner settings (integration)', { skip: !up }, () => {
     assert.match(banner.json!.imageUrl, /banners\/.+-800\.jpg$/);
     assert.equal((await fetch(banner.json!.imageUrl)).status, 200);
 
-    const bad = await h.api(owner, 'PATCH', `/admin/banners/${banner.json!.id}`, { link_url: 'javascript:alert(1)' });
+    const bad = await h.api(owner, 'PATCH', `/admin/banners/${banner.json!.id}`, {
+      link_url: 'javascript:alert(1)',
+    });
     assert.equal(bad.status, 400);
-    const off = await h.api(owner, 'PATCH', `/admin/banners/${banner.json!.id}`, { is_active: false, alt: 'Off' });
+    const off = await h.api(owner, 'PATCH', `/admin/banners/${banner.json!.id}`, {
+      is_active: false,
+      alt: 'Off',
+    });
     assert.equal(off.json!.isActive, false);
     assert.equal(off.json!.alt, 'Off');
-    assert.equal((await h.api(owner, 'POST', '/admin/banners', { image_upload_id: randomUUID() })).json!.error.code, 'upload_not_found');
+    assert.equal(
+      (await h.api(owner, 'POST', '/admin/banners', { image_upload_id: randomUUID() })).json!.error
+        .code,
+      'upload_not_found',
+    );
     assert.ok((await audit('banners', banner.json!.id)).every((r) => r.actor_id === owner.id));
   });
 
   it('info pages: the owner edits the six pages and the site shows them', async () => {
     const body = `# How to pay ${run}\n\nSend the **exact** amount.`;
-    const saved = await h.api(owner, 'PUT', '/admin/pages/how-to-pay', { title: 'How to pay', body_md: body });
+    const saved = await h.api(owner, 'PUT', '/admin/pages/how-to-pay', {
+      title: 'How to pay',
+      body_md: body,
+    });
     assert.equal(saved.status, 200, JSON.stringify(saved.json));
     const pub = await h.api(null, 'GET', '/pages/how-to-pay');
     assert.equal(pub.status, 200);
     assert.equal(pub.json!.bodyMd, body);
     assert.equal(pub.json!.title, 'How to pay');
     assert.equal((await h.api(null, 'GET', '/pages/not-a-page')).status, 404);
-    assert.equal((await h.api(owner, 'PUT', '/admin/pages/not-a-page', { title: 'x', body_md: 'x' })).status, 404);
-    assert.equal((await h.api(owner, 'PUT', '/admin/pages/faqs', { title: '', body_md: 'x' })).status, 400);
+    assert.equal(
+      (await h.api(owner, 'PUT', '/admin/pages/not-a-page', { title: 'x', body_md: 'x' })).status,
+      404,
+    );
+    assert.equal(
+      (await h.api(owner, 'PUT', '/admin/pages/faqs', { title: '', body_md: 'x' })).status,
+      400,
+    );
     const all = (await h.api(owner, 'GET', '/admin/pages')).json!.pages as Json[];
-    assert.deepEqual(all.map((p) => p.slug), ['how-to-pay', 'shipping', 'faqs', 'terms', 'privacy', 'contact']);
+    assert.deepEqual(
+      all.map((p) => p.slug),
+      ['how-to-pay', 'shipping', 'faqs', 'terms', 'privacy', 'contact'],
+    );
     const rows = await audit('pages', 'how-to-pay');
     assert.ok(rows.some((r) => r.actor_id === owner.id));
   });
 
   it('staff accounts: promote by email, demote, block; never yourself or another owner', async () => {
     const hire = await h.newUser('hire');
-    const unknown = await h.api(owner, 'POST', '/admin/staff', { email: `nobody-${run}@wonwoo.test` });
+    const unknown = await h.api(owner, 'POST', '/admin/staff', {
+      email: `nobody-${run}@wonwoo.test`,
+    });
     assert.equal(unknown.status, 404);
     assert.equal(unknown.json!.error.code, 'account_not_found');
-    assert.equal((await h.api(owner, 'POST', '/admin/staff', { email: 'not an email' })).status, 400);
+    assert.equal(
+      (await h.api(owner, 'POST', '/admin/staff', { email: 'not an email' })).status,
+      400,
+    );
 
     const added = await h.api(owner, 'POST', '/admin/staff', { email: hire.email.toUpperCase() });
     assert.equal(added.status, 201, JSON.stringify(added.json));
     assert.equal(added.json!.role, 'staff');
-    assert.ok(((await h.api(owner, 'GET', '/admin/staff')).json!.staff as Json[]).some((s) => s.id === hire.id));
+    assert.ok(
+      ((await h.api(owner, 'GET', '/admin/staff')).json!.staff as Json[]).some(
+        (s) => s.id === hire.id,
+      ),
+    );
     // The new staff member gets in at once, with the same token.
     assert.equal((await h.api(hire, 'GET', '/admin/orders')).status, 200);
 
@@ -256,7 +339,11 @@ describe('admin owner settings (integration)', { skip: !up }, () => {
 
     const blocked = await h.api(owner, 'POST', `/admin/staff/${hire.id}/block`, { blocked: true });
     assert.equal(blocked.json!.isBlocked, true);
-    assert.equal((await h.api(hire, 'GET', '/admin/orders')).status, 403, 'a blocked staff member is out');
+    assert.equal(
+      (await h.api(hire, 'GET', '/admin/orders')).status,
+      403,
+      'a blocked staff member is out',
+    );
     assert.ok((await audit('profiles', hire.id)).some((r) => r.action === 'staff.block'));
     await h.api(owner, 'POST', `/admin/staff/${hire.id}/block`, { blocked: false });
 
@@ -272,10 +359,25 @@ describe('admin owner settings (integration)', { skip: !up }, () => {
       const res = await h.api(owner, 'PATCH', `/admin/staff/${target}`, body);
       assert.equal(res.status, 403, JSON.stringify(res.json));
     }
-    assert.equal((await h.api(owner, 'POST', `/admin/staff/${owner.id}/block`, { blocked: true })).status, 403);
-    assert.equal((await h.api(owner, 'POST', `/admin/staff/${otherOwner.id}/block`, { blocked: true })).status, 403);
-    assert.equal((await h.api(owner, 'PATCH', `/admin/staff/${hire.id}`, { role: 'owner' })).status, 400);
-    assert.equal((await h.api(owner, 'POST', '/admin/staff', { email: otherOwner.email })).status, 403);
-    assert.equal((await h.api(owner, 'PATCH', `/admin/staff/${randomUUID()}`, { role: 'staff' })).status, 404);
+    assert.equal(
+      (await h.api(owner, 'POST', `/admin/staff/${owner.id}/block`, { blocked: true })).status,
+      403,
+    );
+    assert.equal(
+      (await h.api(owner, 'POST', `/admin/staff/${otherOwner.id}/block`, { blocked: true })).status,
+      403,
+    );
+    assert.equal(
+      (await h.api(owner, 'PATCH', `/admin/staff/${hire.id}`, { role: 'owner' })).status,
+      400,
+    );
+    assert.equal(
+      (await h.api(owner, 'POST', '/admin/staff', { email: otherOwner.email })).status,
+      403,
+    );
+    assert.equal(
+      (await h.api(owner, 'PATCH', `/admin/staff/${randomUUID()}`, { role: 'staff' })).status,
+      404,
+    );
   });
 });

@@ -1,7 +1,14 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatPeso, type AdminProductRow, type ProductStatus } from '@wonwoo/shared';
-import { LoadState, PageHeader, Pager, Panel, PillTabs, useQueryState } from '../../components/admin/kit';
+import {
+  LoadState,
+  PageHeader,
+  Pager,
+  Panel,
+  PillTabs,
+  useQueryState,
+} from '../../components/admin/kit';
 import { Badge, ButtonLink, TextField } from '../../components/ui';
 import { getAdminProducts } from '../../lib/adminShop';
 import { manilaDate } from '../../lib/dates';
@@ -93,7 +100,11 @@ export function ProductsPage() {
                         <span className="min-w-0 flex-1">
                           <span className="block truncate font-bold">{row.name}</span>
                           <span className="block truncate text-sm text-muted">
-                            {[row.artistName, row.categoryName, row.type === 'preorder' ? (row.batchName ?? 'Pre-order') : 'On-hand']
+                            {[
+                              row.artistName,
+                              row.categoryName,
+                              row.type === 'preorder' ? (row.batchName ?? 'Pre-order') : 'On-hand',
+                            ]
                               .filter(Boolean)
                               .join(' · ')}
                           </span>

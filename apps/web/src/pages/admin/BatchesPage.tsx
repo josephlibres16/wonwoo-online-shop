@@ -66,7 +66,13 @@ function BatchForm({
   const id = batch?.id ?? 'new';
   return (
     <form onSubmit={submit} className="grid gap-3 md:grid-cols-2">
-      <TextField id={`b-name-${id}`} label="Batch name" required value={name} onChange={(e) => setName(e.target.value)} />
+      <TextField
+        id={`b-name-${id}`}
+        label="Batch name"
+        required
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+      />
       <TextField
         id={`b-cut-${id}`}
         label="Cut-off (Manila time)"
@@ -118,7 +124,8 @@ function BatchCard({ batch, onChanged }: { batch: AdminBatch; onChanged: () => v
   const [confirm, setConfirm] = useState(false);
   const { busy, error, run } = useAction();
   const toast = useToast();
-  const stillOpen = batch.status === 'open' && Date.parse(batch.cutoffAt) > Date.now();
+  const [now] = useState(() => Date.now());
+  const stillOpen = batch.status === 'open' && Date.parse(batch.cutoffAt) > now;
 
   return (
     <li className="rounded-card border border-line bg-white p-4 shadow-card">
@@ -151,26 +158,36 @@ function BatchCard({ batch, onChanged }: { batch: AdminBatch; onChanged: () => v
                 onClick={async () => {
                   const result = await run(() => markBatchArrived(batch.id));
                   if (result) {
-                    toast(`${result.ordersMoved} order${result.ordersMoved === 1 ? '' : 's'} marked arrived`);
+                    toast(
+                      `${result.ordersMoved} order${result.ordersMoved === 1 ? '' : 's'} marked arrived`,
+                    );
                     setConfirm(false);
                     onChanged();
                   }
                 }}
               >
-                Yes, mark {batch.processingOrders} order{batch.processingOrders === 1 ? '' : 's'} arrived
+                Yes, mark {batch.processingOrders} order{batch.processingOrders === 1 ? '' : 's'}{' '}
+                arrived
               </Button>
               <Button variant="ghost" size="sm" onClick={() => setConfirm(false)}>
                 Not yet
               </Button>
             </>
           ) : (
-            <Button size="sm" disabled={stillOpen} onClick={() => setConfirm(true)} title={stillOpen ? 'Close the batch first' : undefined}>
+            <Button
+              size="sm"
+              disabled={stillOpen}
+              onClick={() => setConfirm(true)}
+              title={stillOpen ? 'Close the batch first' : undefined}
+            >
               Mark arrived in PH
             </Button>
           ))}
       </div>
       {stillOpen && batch.status === 'open' && (
-        <p className="mt-2 text-xs text-muted">Close the batch (or wait for its cut-off) before marking it arrived.</p>
+        <p className="mt-2 text-xs text-muted">
+          Close the batch (or wait for its cut-off) before marking it arrived.
+        </p>
       )}
       <div className="mt-2">
         <ErrorLine message={error} />
@@ -195,18 +212,30 @@ export function BatchesPage() {
   const batches = useAsync(getBatches, 'batches');
   return (
     <>
-      <PageHeader title="Pre-orders & POB" subtitle="Batches share one cut-off and one arrival. POB slots are set on each product." />
+      <PageHeader
+        title="Pre-orders & POB"
+        subtitle="Batches share one cut-off and one arrival. POB slots are set on each product."
+      />
       <div className="space-y-5">
         <Panel title="New batch">
           <BatchForm batch={null} onSaved={batches.reload} />
         </Panel>
-        <LoadState loading={batches.loading} error={batches.error} onRetry={batches.reload} ready={!!batches.data}>
+        <LoadState
+          loading={batches.loading}
+          error={batches.error}
+          onRetry={batches.reload}
+          ready={!!batches.data}
+        >
           {batches.data && batches.data.length === 0 ? (
             <p className="py-8 text-center text-sm text-muted">No batches yet.</p>
           ) : (
             <ul className="grid gap-4 xl:grid-cols-2">
               {batches.data?.map((b) => (
-                <BatchCard key={`${b.id}-${b.status}-${b.cutoffAt}-${b.etaText}`} batch={b} onChanged={batches.reload} />
+                <BatchCard
+                  key={`${b.id}-${b.status}-${b.cutoffAt}-${b.etaText}`}
+                  batch={b}
+                  onChanged={batches.reload}
+                />
               ))}
             </ul>
           )}

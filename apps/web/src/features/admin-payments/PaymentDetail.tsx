@@ -80,14 +80,18 @@ function checkLines(d: AdminPaymentDetail): CheckLine[] {
   const lines: CheckLine[] = [];
   const diff = c.amountDiffCentavos;
   // Pending payments are judged together with the order's other pending payments (phase 9).
-  const pendingCount = d.payment.status === 'pending' ? d.order.payments.filter((p) => p.status === 'pending').length : 0;
+  const pendingCount =
+    d.payment.status === 'pending'
+      ? d.order.payments.filter((p) => p.status === 'pending').length
+      : 0;
   const together = pendingCount > 1 ? ' (all pending payments together)' : '';
   if (diff === null) lines.push({ tone: 'grey', text: 'Amount not checked' });
   else if (diff === 0)
     lines.push({ tone: 'green', text: `Amount matches the balance due${together}` });
   else if (diff < 0)
     lines.push({ tone: 'red', text: `${formatPeso(-diff)} short of the balance due${together}` });
-  else lines.push({ tone: 'blue', text: `${formatPeso(diff)} more than the balance due${together}` });
+  else
+    lines.push({ tone: 'blue', text: `${formatPeso(diff)} more than the balance due${together}` });
 
   lines.push(
     c.referenceReused

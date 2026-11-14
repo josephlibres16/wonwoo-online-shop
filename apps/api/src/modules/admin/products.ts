@@ -125,7 +125,9 @@ adminProductsRouter.get('/admin/products', async (req, res) => {
           categoryName: r.category?.name ?? null,
           batchName: r.batch?.name ?? null,
           variantCount: r.variants.length,
-          fromPriceCentavos: active.length ? Math.min(...active.map((v) => v.price_centavos)) : null,
+          fromPriceCentavos: active.length
+            ? Math.min(...active.map((v) => v.price_centavos))
+            : null,
           imageUrl: mediaUrl(first?.path ?? null),
           publishAt: r.publish_at,
           updatedAt: r.updated_at,
@@ -185,7 +187,12 @@ const detailRowSchema = z.object({
     }),
   ),
   images: z.array(
-    z.object({ id: z.string(), path: z.string(), alt: z.string().nullable(), sort: z.number().int() }),
+    z.object({
+      id: z.string(),
+      path: z.string(),
+      alt: z.string().nullable(),
+      sort: z.number().int(),
+    }),
   ),
 });
 
@@ -306,7 +313,8 @@ adminProductsRouter.post('/admin/products', async (req, res) => {
     throwIfDbError(error);
     created = data as { id: string };
   }
-  if (!created) throw new HttpError(409, 'slug_taken', 'Could not make a unique link for this name');
+  if (!created)
+    throw new HttpError(409, 'slug_taken', 'Could not make a unique link for this name');
   res.status(201).json(await productOr404(req, created.id));
 });
 
@@ -323,7 +331,11 @@ adminProductsRouter.patch('/admin/products/:id', async (req, res) => {
       { path: 'batch_id', message: 'A pre-order needs a batch' },
     ]);
   if (input.type && input.type !== current.type && current.hasOrders)
-    throw new HttpError(409, 'type_locked', 'Orders already exist for this product; its type cannot change');
+    throw new HttpError(
+      409,
+      'type_locked',
+      'Orders already exist for this product; its type cannot change',
+    );
 
   const { error } = await serviceClient()
     .from('products')
@@ -362,7 +374,8 @@ adminProductsRouter.post('/admin/products/:id/variants', async (req, res) => {
   // A new version starts at stock 0 (sold out) from the trigger. A pre-order is uncapped until
   // staff say otherwise (spec-review: stock may be empty on a pre-order version).
   const variantId = (data as { id: string }).id;
-  const startStock = input.stock_total !== undefined ? input.stock_total : product.type === 'preorder' ? null : 0;
+  const startStock =
+    input.stock_total !== undefined ? input.stock_total : product.type === 'preorder' ? null : 0;
   if (startStock !== 0) {
     const { error: stockError } = await db.rpc('set_stock', {
       p_staff_id: staffId,
@@ -452,7 +465,11 @@ adminProductsRouter.put('/admin/products/:id/pob', async (req, res) => {
       });
   // pob_offers_claimed_range: a parallel claim between the check above and the update.
   if (error?.code === '23514')
-    throw new HttpError(409, 'slots_below_claimed', 'Some slots are already claimed; the total cannot go below that');
+    throw new HttpError(
+      409,
+      'slots_below_claimed',
+      'Some slots are already claimed; the total cannot go below that',
+    );
   throwIfDbError(error);
   res.json(await productOr404(req, productId));
 });
@@ -473,7 +490,11 @@ adminProductsRouter.post('/admin/products/:id/images', async (req, res) => {
   const staffId = getAuth(req).userId;
 
   const imageId = randomUUID();
-  const path = await storeUploadedPicture(staffId, input.upload_id, `products/${productId}/${imageId}`);
+  const path = await storeUploadedPicture(
+    staffId,
+    input.upload_id,
+    `products/${productId}/${imageId}`,
+  );
   const { error } = await serviceClient()
     .from('product_images')
     .insert({
@@ -504,7 +525,10 @@ adminProductsRouter.delete('/admin/images/:id', async (req, res) => {
   if (!data) throw imageNotFound();
   const db = serviceClient();
   // Credit the delete to the staff member (the audit trigger reads updated_by from the old row).
-  await db.from('product_images').update({ updated_by: getAuth(req).userId }).eq('id', imageId);
+  await db
+    .from('product_images')
+    .update({ updated_by: getAuth(req).userId })
+    .eq('id', imageId);
   const { error } = await db.from('product_images').delete().eq('id', imageId);
   throwIfDbError(error);
   await removeStoredPicture(data.path as string);

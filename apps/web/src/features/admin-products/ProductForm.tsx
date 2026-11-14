@@ -23,7 +23,9 @@ export function ProductForm({ product, options, onSaved }: Props) {
   const { busy, error, run } = useAction();
   const [name, setName] = useState(product?.name ?? '');
   const [type, setType] = useState<'onhand' | 'preorder'>(product?.type ?? 'onhand');
-  const [status, setStatus] = useState<'draft' | 'published' | 'hidden'>(product?.status ?? 'draft');
+  const [status, setStatus] = useState<'draft' | 'published' | 'hidden'>(
+    product?.status ?? 'draft',
+  );
   const [artistId, setArtistId] = useState(product?.artistId ?? '');
   const [categoryId, setCategoryId] = useState(product?.categoryId ?? '');
   const [batchId, setBatchId] = useState(product?.batchId ?? '');

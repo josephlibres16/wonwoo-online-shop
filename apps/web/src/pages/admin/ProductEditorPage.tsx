@@ -80,7 +80,9 @@ export function ProductEditorPage() {
             {product ? (
               <>
                 <VariantsPanel product={product} onChange={setSaved} />
-                {(product.type === 'preorder' || product.pob) && <PobPanel key={product.pob?.totalSlots} product={product} onChange={setSaved} />}
+                {(product.type === 'preorder' || product.pob) && (
+                  <PobPanel key={product.pob?.totalSlots} product={product} onChange={setSaved} />
+                )}
                 <ImagesPanel product={product} onChange={setSaved} />
               </>
             ) : (

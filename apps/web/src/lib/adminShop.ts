@@ -178,7 +178,9 @@ export const createBatch = async (body: CreateBatchInput) =>
 export const updateBatch = async (id: string, body: UpdateBatchInput) =>
   adminBatchSchema.parse(await apiSend('PATCH', `/admin/batches/${enc(id)}`, body));
 export const markBatchArrived = async (id: string) =>
-  markBatchArrivedResultSchema.parse(await apiSend('POST', `/admin/batches/${enc(id)}/arrived`, {}));
+  markBatchArrivedResultSchema.parse(
+    await apiSend('POST', `/admin/batches/${enc(id)}/arrived`, {}),
+  );
 
 export const getArtists = async () =>
   adminArtistsSchema.parse(await apiFetch('/admin/artists')).artists;

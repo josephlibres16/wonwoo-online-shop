@@ -250,8 +250,7 @@ async function loadDetail(req: Request, orderId: string): Promise<AdminOrderDeta
     // database still decides.
     canCancel: ['awaiting_payment', 'receipt_rejected'].includes(order.status),
     canRefund:
-      (PAID_STATES.includes(order.status) ||
-        ['cancelled', 'refunded'].includes(order.status)) &&
+      (PAID_STATES.includes(order.status) || ['cancelled', 'refunded'].includes(order.status)) &&
       order.refunded_centavos < order.paid_centavos,
     canReinstate:
       order.status === 'cancelled' &&

@@ -82,15 +82,28 @@ function VariantRow({ variant, onChange }: { variant: AdminVariant; onChange: Pr
     <li className="rounded-lg border border-line p-3 sm:p-4">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <span className="font-bold">
-          {variant.name} <span className="font-normal text-muted">· {formatPeso(variant.priceCentavos)}</span>
+          {variant.name}{' '}
+          <span className="font-normal text-muted">· {formatPeso(variant.priceCentavos)}</span>
         </span>
         <Badge tone={badge.tone}>{badge.label}</Badge>
       </div>
       <div className="grid gap-4 lg:grid-cols-2">
         <form onSubmit={saveDetails} className="space-y-3">
-          <TextField id={`v-name-${variant.id}`} label="Version name" required value={name} onChange={(e) => setName(e.target.value)} />
+          <TextField
+            id={`v-name-${variant.id}`}
+            label="Version name"
+            required
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
           <div className="grid grid-cols-2 gap-3">
-            <TextField id={`v-sku-${variant.id}`} label="SKU" required value={sku} onChange={(e) => setSku(e.target.value)} />
+            <TextField
+              id={`v-sku-${variant.id}`}
+              label="SKU"
+              required
+              value={sku}
+              onChange={(e) => setSku(e.target.value)}
+            />
             <TextField
               id={`v-price-${variant.id}`}
               label="Price (₱)"
@@ -101,7 +114,11 @@ function VariantRow({ variant, onChange }: { variant: AdminVariant; onChange: Pr
               error={priceError}
             />
           </div>
-          <Checkbox label="Sold in the shop" checked={active} onChange={(e) => setActive(e.target.checked)} />
+          <Checkbox
+            label="Sold in the shop"
+            checked={active}
+            onChange={(e) => setActive(e.target.checked)}
+          />
           <Button type="submit" size="sm" busy={edit.busy}>
             Save version
           </Button>
@@ -179,9 +196,30 @@ function AddVariant({ product, onChange }: Props) {
     <form onSubmit={submit} className="mt-4 rounded-lg bg-page p-3 sm:p-4">
       <h3 className="mb-3 font-extrabold">Add a version</h3>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <TextField id="nv-name" label="Name" required placeholder="Ver. A" value={name} onChange={(e) => setName(e.target.value)} />
-        <TextField id="nv-sku" label="SKU" required placeholder="ALBUM-A" value={sku} onChange={(e) => setSku(e.target.value)} />
-        <TextField id="nv-price" label="Price (₱)" required inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} />
+        <TextField
+          id="nv-name"
+          label="Name"
+          required
+          placeholder="Ver. A"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
+        <TextField
+          id="nv-sku"
+          label="SKU"
+          required
+          placeholder="ALBUM-A"
+          value={sku}
+          onChange={(e) => setSku(e.target.value)}
+        />
+        <TextField
+          id="nv-price"
+          label="Price (₱)"
+          required
+          inputMode="decimal"
+          value={price}
+          onChange={(e) => setPrice(e.target.value)}
+        />
         <TextField
           id="nv-stock"
           label="Starting stock"
@@ -211,7 +249,11 @@ export function VariantsPanel({ product, onChange }: Props) {
       ) : (
         <ul className="space-y-3">
           {product.variants.map((v) => (
-            <VariantRow key={`${v.id}-${v.stockTotal}-${v.priceCentavos}`} variant={v} onChange={onChange} />
+            <VariantRow
+              key={`${v.id}-${v.stockTotal}-${v.priceCentavos}`}
+              variant={v}
+              onChange={onChange}
+            />
           ))}
         </ul>
       )}

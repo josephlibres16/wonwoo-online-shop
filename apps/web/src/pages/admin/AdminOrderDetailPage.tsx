@@ -230,8 +230,8 @@ function RefundAction({ detail, onChange }: { detail: AdminOrderDetail; onChange
   return (
     <Panel title="Refund">
       <p className="text-sm text-muted">
-        Up to {formatPeso(refundable)} can still be refunded. Refunding all of what was paid on a paid
-        order refunds the order; a smaller amount (an overpayment) leaves its status alone.
+        Up to {formatPeso(refundable)} can still be refunded. Refunding all of what was paid on a
+        paid order refunds the order; a smaller amount (an overpayment) leaves its status alone.
       </p>
       {!open ? (
         <Button variant="secondary" fullWidth className="mt-3" onClick={() => setOpen(true)}>
@@ -366,7 +366,10 @@ function OrderBody({ detail, onChange }: { detail: AdminOrderDetail; onChange: S
         <Panel title="Items">
           <ul className="divide-y divide-line">
             {order.items.map((i) => (
-              <li key={`${i.variantId}-${i.sku}`} className="flex justify-between gap-3 py-2 text-sm">
+              <li
+                key={`${i.variantId}-${i.sku}`}
+                className="flex justify-between gap-3 py-2 text-sm"
+              >
                 <span className="min-w-0">
                   <span className="font-semibold">{i.productName}</span>
                   <span className="block text-muted">
@@ -404,7 +407,10 @@ function OrderBody({ detail, onChange }: { detail: AdminOrderDetail; onChange: S
           ) : (
             <ul className="divide-y divide-line">
               {order.payments.map((p) => (
-                <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                <li
+                  key={p.id}
+                  className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm"
+                >
                   <span>
                     <span className="font-bold">{formatPeso(p.declaredAmountCentavos)}</span>
                     {p.approvedAmountCentavos !== null &&
@@ -418,7 +424,11 @@ function OrderBody({ detail, onChange }: { detail: AdminOrderDetail; onChange: S
                   <span className="flex items-center gap-2">
                     <Badge
                       tone={
-                        p.status === 'approved' ? 'green' : p.status === 'rejected' ? 'red' : 'amber'
+                        p.status === 'approved'
+                          ? 'green'
+                          : p.status === 'rejected'
+                            ? 'red'
+                            : 'amber'
                       }
                     >
                       {p.status}
@@ -442,7 +452,9 @@ function OrderBody({ detail, onChange }: { detail: AdminOrderDetail; onChange: S
               <li key={e.id} className="text-sm">
                 <p className="font-semibold">
                   {STATUS_LABEL[e.toStatus] ?? e.toStatus}
-                  <span className="ml-2 font-normal text-muted">{manilaDate(e.createdAt, true)}</span>
+                  <span className="ml-2 font-normal text-muted">
+                    {manilaDate(e.createdAt, true)}
+                  </span>
                 </p>
                 <p className="text-muted">
                   {e.actorName ? `by ${e.actorName}` : 'automatic'}

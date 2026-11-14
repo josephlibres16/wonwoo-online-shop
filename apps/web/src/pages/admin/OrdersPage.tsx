@@ -6,7 +6,14 @@ import {
   type AdminOrderRow,
   type AdminOrderTab,
 } from '@wonwoo/shared';
-import { LoadState, PageHeader, Pager, Panel, PillTabs, useQueryState } from '../../components/admin/kit';
+import {
+  LoadState,
+  PageHeader,
+  Pager,
+  Panel,
+  PillTabs,
+  useQueryState,
+} from '../../components/admin/kit';
 import { OrderStatusBadge, TextField } from '../../components/ui';
 import { timeAgo } from '../../features/admin-payments/format';
 import { getAdminOrders } from '../../lib/adminShop';
@@ -34,7 +41,9 @@ const isTab = (v: string | null): v is AdminOrderTab =>
 export function OrdersPage() {
   const { params, update } = useQueryState();
   const navigate = useNavigate();
-  const tab: AdminOrderTab = isTab(params.get('tab')) ? (params.get('tab') as AdminOrderTab) : 'all';
+  const tab: AdminOrderTab = isTab(params.get('tab'))
+    ? (params.get('tab') as AdminOrderTab)
+    : 'all';
   const q = params.get('q') ?? '';
   const page = Math.max(1, Number(params.get('page')) || 1);
 

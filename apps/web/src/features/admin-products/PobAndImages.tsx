@@ -32,7 +32,11 @@ export function PobPanel({ product, onChange }: Props) {
       return setLocalError('Slots must be a whole number, 0 or more.');
     setLocalError(null);
     const saved = await run(() =>
-      setPob(product.id, { description: description.trim(), total_slots: total, is_active: active }),
+      setPob(product.id, {
+        description: description.trim(),
+        total_slots: total,
+        is_active: active,
+      }),
     );
     if (saved) {
       onChange(saved);
@@ -62,7 +66,11 @@ export function PobPanel({ product, onChange }: Props) {
           hint={pob ? `${pob.claimedSlots} claimed` : undefined}
         />
         <div className="md:col-span-2">
-          <Checkbox label="Offer is active" checked={active} onChange={(e) => setActive(e.target.checked)} />
+          <Checkbox
+            label="Offer is active"
+            checked={active}
+            onChange={(e) => setActive(e.target.checked)}
+          />
         </div>
         <div className="space-y-3 md:col-span-2">
           <ErrorLine message={localError ?? error} />
@@ -113,7 +121,11 @@ export function ImagesPanel({ product, onChange }: Props) {
         <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
           {product.images.map((image, i) => (
             <li key={image.id} className="rounded-lg border border-line p-2">
-              <img src={image.url} alt={image.alt ?? ''} className="aspect-square w-full rounded object-cover" />
+              <img
+                src={image.url}
+                alt={image.alt ?? ''}
+                className="aspect-square w-full rounded object-cover"
+              />
               <div className="mt-2 flex items-center justify-between text-sm">
                 <span className="text-muted">{i === 0 ? 'Main picture' : `Picture ${i + 1}`}</span>
                 <button
@@ -134,7 +146,9 @@ export function ImagesPanel({ product, onChange }: Props) {
       )}
       <div className="mt-3 space-y-3">
         <label className="block">
-          <span className="mb-1 block text-sm font-semibold">Add a picture (JPG or PNG, up to 10 MB)</span>
+          <span className="mb-1 block text-sm font-semibold">
+            Add a picture (JPG or PNG, up to 10 MB)
+          </span>
           <input
             ref={input}
             type="file"
@@ -147,7 +161,9 @@ export function ImagesPanel({ product, onChange }: Props) {
             }}
           />
         </label>
-        {progress !== null && <ProgressBar value={Math.round(progress * 100)} max={100} label="Uploading" />}
+        {progress !== null && (
+          <ProgressBar value={Math.round(progress * 100)} max={100} label="Uploading" />
+        )}
         <ErrorLine message={error ?? removal.error} />
       </div>
     </Panel>

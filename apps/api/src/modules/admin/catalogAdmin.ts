@@ -2,7 +2,6 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { Router, type Request } from 'express';
 import { z } from 'zod';
 import {
-  adminArtistSchema,
   adminArtistsSchema,
   adminBatchSchema,
   adminBatchesSchema,
@@ -107,7 +106,8 @@ async function loadBatches(req: Request, onlyId?: string): Promise<AdminBatch[]>
   throwIfDbError(batchRes.error ?? productsRes.error ?? ordersRes.error);
   const tally = (rows: { batch_id: string | null }[] | null) => {
     const counts = new Map<string, number>();
-    for (const r of rows ?? []) if (r.batch_id) counts.set(r.batch_id, (counts.get(r.batch_id) ?? 0) + 1);
+    for (const r of rows ?? [])
+      if (r.batch_id) counts.set(r.batch_id, (counts.get(r.batch_id) ?? 0) + 1);
     return counts;
   };
   const products = tally(productsRes.data);
@@ -177,7 +177,12 @@ adminCatalogRouter.post('/admin/batches/:id/arrived', async (req, res) => {
   });
   throwIfDbError(error);
   const result = z.object({ batch_id: z.string(), orders_moved: z.number().int() }).parse(data);
-  res.json(markBatchArrivedResultSchema.parse({ batchId: result.batch_id, ordersMoved: result.orders_moved }));
+  res.json(
+    markBatchArrivedResultSchema.parse({
+      batchId: result.batch_id,
+      ordersMoved: result.orders_moved,
+    }),
+  );
 });
 
 // --- artists -----------------------------------------------------------------------------------
@@ -216,13 +221,19 @@ adminCatalogRouter.get('/admin/artists', async (req, res) => {
     .order('sort')
     .order('name');
   throwIfDbError(error);
-  res.json(adminArtistsSchema.parse({ artists: z.array(artistRowSchema).parse(data).map(toArtist) }));
+  res.json(
+    adminArtistsSchema.parse({ artists: z.array(artistRowSchema).parse(data).map(toArtist) }),
+  );
 });
 
 /** Attaches (or, with null, removes) an artist's picture; the old files go once the new one is saved. */
 async function applyArtistImage(req: Request, artistId: string, uploadId: string | null) {
   const staffId = getAuth(req).userId;
-  const { data } = await userClient(req).from('artists').select('image_path').eq('id', artistId).single();
+  const { data } = await userClient(req)
+    .from('artists')
+    .select('image_path')
+    .eq('id', artistId)
+    .single();
   const old = (data?.image_path as string | null) ?? null;
   const path = uploadId
     ? await storeUploadedPicture(staffId, uploadId, `artists/${artistId}/${randomUUID()}`)
@@ -260,10 +271,12 @@ adminCatalogRouter.patch('/admin/artists/:id', async (req, res) => {
       .from('artists')
       .update({ ...columns, updated_by: getAuth(req).userId })
       .eq('id', artistId);
-    if (error?.code === '23505') throw new HttpError(409, 'slug_taken', 'That link name is already used');
+    if (error?.code === '23505')
+      throw new HttpError(409, 'slug_taken', 'That link name is already used');
     throwIfDbError(error);
   }
-  if (input.image_upload_id !== undefined) await applyArtistImage(req, artistId, input.image_upload_id);
+  if (input.image_upload_id !== undefined)
+    await applyArtistImage(req, artistId, input.image_upload_id);
   res.json(await loadArtist(req, artistId));
 });
 
@@ -309,7 +322,9 @@ adminCatalogRouter.get('/admin/categories', async (req, res) => {
     .order('name');
   throwIfDbError(error);
   res.json(
-    adminCategoriesSchema.parse({ categories: z.array(categoryRowSchema).parse(data).map(toCategory) }),
+    adminCategoriesSchema.parse({
+      categories: z.array(categoryRowSchema).parse(data).map(toCategory),
+    }),
   );
 });
 
@@ -332,7 +347,8 @@ adminCatalogRouter.patch('/admin/categories/:id', async (req, res) => {
     .from('categories')
     .update({ ...sent(input), updated_by: getAuth(req).userId })
     .eq('id', categoryId);
-  if (error?.code === '23505') throw new HttpError(409, 'slug_taken', 'That link name is already used');
+  if (error?.code === '23505')
+    throw new HttpError(409, 'slug_taken', 'That link name is already used');
   throwIfDbError(error);
   res.json(await loadCategory(req, categoryId));
 });
