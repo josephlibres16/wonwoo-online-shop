@@ -49,7 +49,7 @@ Run from the repo root (Node 22+; npm workspaces `@wonwoo/web`, `@wonwoo/api`, `
 - Regenerate the PSGC address data (`apps/api/src/lib/psgc/psgc.json`, bundled into the API) after a PSA update: `node scripts/build-psgc.mjs`
 - Build: `npm run build` · Typecheck: `npm run typecheck`
 - Lint: `npm run lint` · Format: `npm run format` (check only: `npm run format:check`)
-- API / web tests: TBD (phase 12)
+- API tests (Node's test runner; the integration part needs the local Supabase stack and `apps/api/.env`, and is skipped without them): `npm test -w @wonwoo/api`. Web tests: TBD (phase 12)
 - Env files: copy each `.env.example` (`apps/api`, `apps/web`) to `.env`; never commit `.env`.
 
 ## Rules
