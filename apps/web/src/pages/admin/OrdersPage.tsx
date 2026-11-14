@@ -93,53 +93,58 @@ export function OrdersPage() {
               </p>
             ) : orders.data ? (
               <div className={orders.loading ? 'opacity-60' : undefined}>
-                <table className="hidden w-full text-left text-sm md:table">
-                  <thead>
-                    <tr className="text-xs font-bold uppercase tracking-wider text-muted">
-                      <th className="px-3 py-2">Order</th>
-                      <th className="px-3 py-2">Customer</th>
-                      <th className="px-3 py-2">Status</th>
-                      <th className="px-3 py-2 text-right">Total</th>
-                      <th className="px-3 py-2 text-right">Paid</th>
-                      <th className="px-3 py-2 text-right">Placed</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {orders.data.rows.map((row) => (
-                      <tr
-                        key={row.id}
-                        onClick={() => open(row)}
-                        className="cursor-pointer border-t border-line hover:bg-page"
-                      >
-                        <td className="whitespace-nowrap px-3 py-3 font-extrabold">
-                          <Link
-                            to={`/admin/orders/${row.id}`}
-                            onClick={(e) => e.stopPropagation()}
-                            className="hover:underline"
-                          >
-                            #{row.orderNumber}
-                          </Link>
-                          <span className="ml-2 text-xs font-semibold text-muted">
-                            {row.kind === 'preorder' ? (row.batchName ?? 'Pre-order') : 'On-hand'}
-                          </span>
-                        </td>
-                        <td className="max-w-48 truncate px-3 py-3" title={row.customerEmail ?? ''}>
-                          {row.customerName ?? row.customerEmail}
-                        </td>
-                        <td className="px-3 py-3">
-                          <OrderStatusBadge status={row.status} />
-                        </td>
-                        <td className="px-3 py-3 text-right font-bold">
-                          {formatPeso(row.totalCentavos)}
-                        </td>
-                        <td className="px-3 py-3 text-right">{formatPeso(row.paidCentavos)}</td>
-                        <td className="whitespace-nowrap px-3 py-3 text-right text-muted">
-                          {timeAgo(row.placedAt)}
-                        </td>
+                <div className="hidden overflow-x-auto md:block">
+                  <table className="w-full text-left text-sm">
+                    <thead>
+                      <tr className="text-xs font-bold uppercase tracking-wider text-muted">
+                        <th className="px-3 py-2">Order</th>
+                        <th className="px-3 py-2">Customer</th>
+                        <th className="px-3 py-2">Status</th>
+                        <th className="px-3 py-2 text-right">Total</th>
+                        <th className="px-3 py-2 text-right">Paid</th>
+                        <th className="px-3 py-2 text-right">Placed</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {orders.data.rows.map((row) => (
+                        <tr
+                          key={row.id}
+                          onClick={() => open(row)}
+                          className="cursor-pointer border-t border-line hover:bg-page"
+                        >
+                          <td className="whitespace-nowrap px-3 py-3 font-extrabold">
+                            <Link
+                              to={`/admin/orders/${row.id}`}
+                              onClick={(e) => e.stopPropagation()}
+                              className="hover:underline"
+                            >
+                              #{row.orderNumber}
+                            </Link>
+                            <span className="ml-2 text-xs font-semibold text-muted">
+                              {row.kind === 'preorder' ? (row.batchName ?? 'Pre-order') : 'On-hand'}
+                            </span>
+                          </td>
+                          <td
+                            className="max-w-48 truncate px-3 py-3"
+                            title={row.customerEmail ?? ''}
+                          >
+                            {row.customerName ?? row.customerEmail}
+                          </td>
+                          <td className="px-3 py-3">
+                            <OrderStatusBadge status={row.status} />
+                          </td>
+                          <td className="px-3 py-3 text-right font-bold">
+                            {formatPeso(row.totalCentavos)}
+                          </td>
+                          <td className="px-3 py-3 text-right">{formatPeso(row.paidCentavos)}</td>
+                          <td className="whitespace-nowrap px-3 py-3 text-right text-muted">
+                            {timeAgo(row.placedAt)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
 
                 <ul className="space-y-2 md:hidden">
                   {orders.data.rows.map((row) => (
