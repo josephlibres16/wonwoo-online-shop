@@ -216,6 +216,38 @@ describe('emails and jobs (integration)', { skip: !up }, () => {
     assert.equal(routeSender.to(to).length, 1);
   });
 
+  it('the job route answers 429 once its rate limit (30 calls a minute) is used up', async () => {
+    const key = 'jobs:send-emails';
+    const clear = async () => {
+      const { error } = await h.service.from('rate_limits').delete().eq('key', key);
+      assert.ifError(error);
+    };
+    await clear();
+    try {
+      // Burn the whole window through the same limiter the route uses.
+      for (let i = 0; i < 30; i++) {
+        const { data, error } = await h.service.rpc('check_rate_limit', {
+          p_key: key,
+          p_window_seconds: 60,
+          p_max: 30,
+        });
+        assert.ifError(error);
+        assert.equal(data, true, `call ${i + 1} is within the limit`);
+      }
+      const res = await fetch(`${routeBase}/jobs/send-emails`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${SECRET}` },
+      });
+      assert.equal(res.status, 429);
+      assert.equal(((await res.json()) as Json).error.code, 'rate_limited');
+      // A caller without the secret is still refused first, never rate limited.
+      const bad = await fetch(`${routeBase}/jobs/send-emails`, { method: 'POST' });
+      assert.equal(bad.status, 401);
+    } finally {
+      await clear();
+    }
+  });
+
   it('a payment approval and its customer email, plus the staff alert, go out', async () => {
     const buyer = await h.newUser('payer');
     const order = await h.placeOrder(buyer, variantId);
