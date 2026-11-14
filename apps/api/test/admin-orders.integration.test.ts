@@ -38,6 +38,12 @@ describe('admin orders (integration)', { skip: !up }, () => {
     return { customer, order, paymentId };
   }
 
+  const orderNumber = async (orderId: string) => {
+    const { data, error } = await h.service.from('orders').select('order_number').eq('id', orderId).single();
+    if (error) throw error;
+    return data.order_number as string;
+  };
+
   const status = async (orderId: string) =>
     (await h.api(staff, 'GET', `/admin/orders/${orderId}`)).json!.order.status as string;
 
@@ -255,6 +261,43 @@ describe('admin orders (integration)', { skip: !up }, () => {
     assert.equal(byStaff.status, 200, JSON.stringify(byStaff.json));
     assert.equal(byStaff.json!.order.status, 'cancelled');
     assert.equal(byStaff.json!.canRefund, true, 'the money still has to be refunded');
+  });
+
+
+  it('judges several pending payments together against the balance (no false "short")', async () => {
+    const customer = await h.newUser('split');
+    const order = await h.placeOrder(customer, await h.onhandVariant());
+    const first = Math.round(order.total * 0.6);
+    const second = order.total - first;
+    const p1 = await h.pay(customer, order.id, uniquePdf(), PDF, first, `SPA-${run}`);
+
+    const queueRow = async (paymentId: string) => {
+      const list = await h.api(staff, 'GET', `/admin/payments?tab=all&q=${(await orderNumber(order.id))}`);
+      return (list.json!.rows as Json[]).find((r) => r.id === paymentId)!;
+    };
+    const alone = await queueRow(p1);
+    assert.equal(alone.checks.amountDiffCentavos, first - order.total, 'alone it is short of the balance');
+    assert.equal(alone.checks.isFlagged, true);
+
+    const p2 = await h.pay(customer, order.id, uniquePdf(), PDF, second, `SPB-${run}`);
+    for (const id of [p1, p2]) {
+      const row = await queueRow(id);
+      assert.equal(row.balanceCentavos, order.total);
+      assert.equal(row.pendingTotalCentavos, order.total);
+      assert.equal(row.checks.amountDiffCentavos, 0, 'together they cover the order');
+      assert.equal(row.checks.isFlagged, false);
+      const detail = (await h.api(staff, 'GET', `/admin/payments/${id}`)).json!;
+      assert.equal(detail.checks.amountDiffCentavos, 0);
+      assert.equal(detail.checks.isFlagged, false);
+    }
+
+    // Approving the first leaves a balance equal to the second payment: still no "short".
+    await h.api(staff, 'POST', `/admin/payments/${p1}/approve`, { approved_amount_centavos: first });
+    const row = await queueRow(p2);
+    assert.equal(row.balanceCentavos, second);
+    assert.equal(row.checks.amountDiffCentavos, 0);
+    const approved = await queueRow(p1);
+    assert.equal(approved.checks.amountDiffCentavos, first - order.total, 'a decided payment keeps its upload-time check');
   });
 
   it('keeps internal notes that only staff see, and audits them', async () => {
