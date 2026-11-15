@@ -72,6 +72,7 @@ Run from the repo root (Node 22+; npm workspaces `@wonwoo/web`, `@wonwoo/api`, `
 - **Every admin action is written to the audit log** (who, what, when). The log never stores a customer's name, email or mobile.
 - **Every route needs a login unless it is on the public list** in `apps/api/test/security.test.ts`, and every write route that a script could hammer gets a limit from `apps/api/src/middleware/rateLimit.ts`.
 - **Never adopt a session from a URL** in the web app (`detectSessionInUrl` stays off); email links end on the login page.
+- **Sign-up never takes the real password**: it is chosen from the confirmation link (`AuthCallbackPage`), because Supabase Auth keeps the first password of an unconfirmed address.
 - **Never commit `.env`** or any secret. Service-role keys stay server-side only.
 - Region is the Philippines; currency is PHP (₱).
 

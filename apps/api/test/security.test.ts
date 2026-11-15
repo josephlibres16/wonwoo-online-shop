@@ -198,6 +198,21 @@ describe('security: rateLimit middleware', () => {
   });
 });
 
+describe('security: sold-out errors (X12)', () => {
+  it('never pass the exact units left to the client', async () => {
+    const { mapDbError } = await import('../src/lib/dbErrors.js');
+    const { HttpError } = await import('../src/middleware/errorHandler.js');
+    const mapped = mapDbError({
+      code: 'P0001',
+      hint: 'SOLD_OUT',
+      message: 'Not enough stock',
+      details: JSON.stringify({ sku: 'X-1', available: 3 }),
+    });
+    assert.ok(mapped instanceof HttpError);
+    assert.deepEqual(mapped.details, { sku: 'X-1' });
+  });
+});
+
 describe('security: receipt-check queue (X4)', () => {
   it('runs at most N at once, queues M more, refuses the rest, and frees places', async () => {
     const { createGate, GateFullError } = await import('../src/lib/gate.js');

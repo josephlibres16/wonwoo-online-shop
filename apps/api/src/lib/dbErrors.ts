@@ -91,6 +91,12 @@ export function mapDbError(err: unknown): unknown {
       details = undefined;
     }
   }
+  // SOLD_OUT carries the exact units left; the shop never shows stock counts (security review X12).
+  if (details && typeof details === 'object' && 'available' in details) {
+    const rest = { ...(details as Record<string, unknown>) };
+    delete rest.available;
+    details = rest;
+  }
   return new HttpError(status, err.hint.toLowerCase(), err.message ?? 'Request refused', details);
 }
 

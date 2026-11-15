@@ -70,6 +70,11 @@ Each finding in `docs/security-review.md` that was fixed has a test that fails w
 | D1 least-privilege grants                           | `13_security` (browser roles hold `SELECT` only; `anon` on catalog tables only); `01_rls` (`42501` for anon on orders, profiles, stock, bank accounts)                                |
 | W1 links                                            | `markdown.test.tsx` (`javascript:`, `//host`, `/\\host` stay text); `13_security` (banner link CHECK)                                                                                 |
 | S1 job secret length                                | `security.test` (production refuses a short `CRON_SECRET`)                                                                                                                            |
+| X1 password chosen from the email link              | `authLink.test.ts` (random sign-up password meets the rules, link errors are fixed text); checked by hand in the browser (sign up, link, choose password, log in)                     |
+| X2 deletion password checked in the database        | `13_security` X2; `account.integration` (right and wrong password against real Auth hashes)                                                                                           |
+| X3 bank account change alert                        | `13_security` X3 (owners and alert address mailed, last 4 digits only, sort order ignored); `templates.test`                                                                          |
+| X4, X5, X12 receipt queue, sign-up limits, stock    | `security.test` (queue, route-keyed limit, `available` dropped); `security.integration` X5 (5 per email, case ignored, hash only)                                                     |
+| X8, X11 no self-refund, note text not logged        | `13_security` X8, X11                                                                                                                                                                 |
 | Secrets in the web bundle                           | `npm run check:bundle` after `npm run build` (CI `checks` job): no service-role JWT, secret key or server-only variable name, no source maps                                          |
 
 ### Not proven by a test
