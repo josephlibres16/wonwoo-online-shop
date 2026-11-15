@@ -48,7 +48,7 @@ import {
   type UpdateProductInput,
   type UpdateVariantInput,
 } from '@wonwoo/shared';
-import { ApiError, apiFetch, apiSend } from './api';
+import { ApiError, apiFetch, apiSend, publicFetch } from './api';
 import { UploadError, storageUrl } from './orders';
 
 // Admin shop (phase 9): orders, products, batches, content, settings, staff. The API checks the role
@@ -246,6 +246,6 @@ export const setStaffBlocked = async (id: string, blocked: boolean) =>
 
 // Public site ------------------------------------------------------------------------------------------
 
-export const getPublicSite = async () => publicSiteSchema.parse(await apiFetch('/site'));
+export const getPublicSite = async () => publicSiteSchema.parse(await publicFetch('/site'));
 export const getInfoPage = async (slug: string) =>
-  pageSchema.parse(await apiFetch(`/pages/${enc(slug)}`));
+  pageSchema.parse(await publicFetch(`/pages/${enc(slug)}`));
