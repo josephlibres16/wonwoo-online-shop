@@ -1,9 +1,11 @@
-# Runs the production API image locally. Build the bundle first: `npm run docker:up` does both.
+# Runs the production API image locally (`npm run docker:up`). The image builds the bundle itself.
 # The local Supabase stack is started separately with `supabase start`.
 services:
   api:
     build:
-      context: ./apps/api
+      # Repo root, because the API bundles packages/shared (see apps/api/Dockerfile).
+      context: .
+      dockerfile: apps/api/Dockerfile
     env_file:
       - ./apps/api/.env
     environment:

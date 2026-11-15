@@ -7,11 +7,9 @@
       "buildCommand": "cd ../.. && npm run build -w @wonwoo/web"
     },
     "api": {
-      "root": "apps/api/",
+      "root": "./",
       "runtime": "container",
-      "entrypoint": "Dockerfile",
-      "installCommand": "cd ../.. && npm install",
-      "buildCommand": "cd ../.. && npm run build -w @wonwoo/api"
+      "entrypoint": "apps/api/Dockerfile"
     }
   },
   "rewrites": [

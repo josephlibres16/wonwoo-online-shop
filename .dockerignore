@@ -1,0 +1,17 @@
+# Build context for apps/api/Dockerfile is the repo root: send only what the API build needs.
+**/node_modules
+**/dist
+**/.env
+**/.env.*
+!**/.env.example
+.git
+.github
+.claude
+.vercel
+docs
+supabase
+scripts
+coverage
+apps/web/*
+!apps/web/package.json
+apps/api/test
