@@ -101,7 +101,14 @@ describe('security review (integration)', { skip: !up }, () => {
     assert.equal(again.json!.refunds.length, 2);
   });
 
+  // The prepare counters outlive a test run (per address 30 per 10 minutes): start each run clean.
+  const clearPrepareLimits = async () => {
+    const { error } = await h.service.from('rate_limits').delete().like('key', 'signup-prepare%');
+    assert.ifError(error);
+  };
+
   it('A2: the sign-up prepare call answers the same for every address and spares real accounts', async () => {
+    await clearPrepareLimits();
     const email = `sec-squat-${run}@wonwoo.test`;
     // The attacker signs up first (never confirmed). Made a little older than the double-submit grace.
     const { data: squat, error } = await h.service.auth.admin.createUser({
@@ -133,6 +140,34 @@ describe('security review (integration)', { skip: !up }, () => {
       (await api(null, 'POST', '/signups/prepare', { email: 'not-an-email' })).status,
       400,
     );
+  });
+
+  it('X5: one email can be prepared 5 times an hour, other addresses are not affected', async () => {
+    await clearPrepareLimits();
+    const email = `sec-x5-${run}@wonwoo.test`;
+    for (let i = 0; i < 5; i += 1) {
+      assert.equal(
+        (await api(null, 'POST', '/signups/prepare', { email })).status,
+        204,
+        `call ${i}`,
+      );
+    }
+    const sixth = await api(null, 'POST', '/signups/prepare', { email: email.toUpperCase() });
+    assert.equal(sixth.status, 429, 'the count ignores letter case');
+    assert.equal(
+      (await api(null, 'POST', '/signups/prepare', { email: `sec-x5b-${run}@wonwoo.test` })).status,
+      204,
+    );
+    const { data, error } = await h.service
+      .from('rate_limits')
+      .select('key')
+      .like('key', 'signup-prepare-email%');
+    assert.ifError(error);
+    assert.ok(
+      data!.length > 0 && data!.every((r) => !r.key.includes('@')),
+      'only a hash is stored',
+    );
+    await clearPrepareLimits();
   });
 
   it('A2: only an account with a confirmed email can be promoted to staff', async () => {

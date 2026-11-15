@@ -31,7 +31,7 @@ export const signUpSchema = z.object({
   full_name: fullNameSchema,
   mobile: phMobileSchema,
   email: emailSchema,
-  password: passwordSchema,
+  // No password: it is chosen from the confirmation email link (security review X1).
   // Data Privacy Act consent. The literal true is what the database trigger accepts.
   consent: z.literal(true, { error: 'You need to agree to the Privacy Policy to sign up' }),
 });

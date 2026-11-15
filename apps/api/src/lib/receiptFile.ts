@@ -25,8 +25,12 @@ const unreadable = (what = 'image') =>
     `We couldn't read this ${what}. Upload a clear screenshot or photo of your receipt.`,
   );
 
-/** Images larger than this are refused before decoding (a small file can claim huge dimensions). */
-export const MAX_IMAGE_MEGAPIXELS = 40;
+/**
+ * Images larger than this are refused before decoding (a small file can claim huge dimensions).
+ * Decoding is pure JavaScript on the main thread: about 0.9 s for 12 MP and 2 s for 24 MP. A phone
+ * photo under the 5 MB file limit is well under 24 MP (security review X4).
+ */
+export const MAX_IMAGE_MEGAPIXELS = 24;
 const MIN_IMAGE_SIDE = 16;
 
 /** The real type from the magic bytes, or null. */

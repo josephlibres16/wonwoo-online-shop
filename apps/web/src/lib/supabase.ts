@@ -100,13 +100,18 @@ export function readAuthLinkError(): string | null {
 }
 
 /**
- * Sets a new password with the session a password-reset link carried. The session lives only in a
- * throwaway client that keeps nothing, so the browser is never signed in by the link. Returns the
- * Auth error, or null when the password was changed.
+ * Sets the password with the session a password-reset or sign-up confirmation link carried. The
+ * session lives only in a throwaway client that keeps nothing, so the browser is never signed in by
+ * the link. Every session of the account is then ended (scope global), so nobody who knew an older
+ * password stays signed in. Returns the Auth error, or null when the password was set.
  */
 export async function setPasswordWithLink(password: string): Promise<AuthError | Error | null> {
-  if (authLink.type !== 'recovery' || !authLink.accessToken || !authLink.refreshToken)
-    return new Error('no recovery link');
+  if (
+    (authLink.type !== 'recovery' && authLink.type !== 'signup') ||
+    !authLink.accessToken ||
+    !authLink.refreshToken
+  )
+    return new Error('no password link');
   const once = createClient(
     import.meta.env.VITE_SUPABASE_URL ?? 'http://127.0.0.1:54321',
     import.meta.env.VITE_SUPABASE_ANON_KEY ?? 'anon-key-not-set',
@@ -125,7 +130,8 @@ export async function setPasswordWithLink(password: string): Promise<AuthError |
   });
   if (sessionError) return sessionError;
   const { error } = await once.auth.updateUser({ password });
-  // End the link's session whatever happened; the new password is used from here on.
-  await once.auth.signOut({ scope: 'local' }).catch(() => undefined);
+  // End the account's sessions once the password is set (only the link's own one if it failed); the
+  // new password is used from here on.
+  await once.auth.signOut({ scope: error ? 'local' : 'global' }).catch(() => undefined);
   return error;
 }

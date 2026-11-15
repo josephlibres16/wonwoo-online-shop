@@ -28,7 +28,6 @@ export function SignUpPage() {
       full_name: form.get('full_name'),
       mobile: form.get('mobile'),
       email: form.get('email'),
-      password: form.get('password'),
       consent: form.get('consent') === 'on',
     });
     if (!parsed.success) {
@@ -49,8 +48,8 @@ export function SignUpPage() {
     return (
       <AuthCard title="Check your email">
         <Notice tone="success">
-          We sent a verification link to <strong>{sentTo}</strong>. Open it to finish creating your
-          account.
+          We sent a verification link to <strong>{sentTo}</strong>. Open it to choose your password
+          and finish creating your account.
         </Notice>
         <p className="mt-4 text-sm text-neutral-600">
           Nothing there? Check your spam folder, or{' '}
@@ -92,15 +91,9 @@ export function SignUpPage() {
           autoComplete="email"
           error={errors.email}
         />
-        <TextField
-          id="password"
-          name="password"
-          type="password"
-          label="Password"
-          autoComplete="new-password"
-          hint="At least 8 characters, with letters and numbers."
-          error={errors.password}
-        />
+        <p className="text-sm text-neutral-600">
+          We will email you a link to verify your address. You choose your password there.
+        </p>
         <div>
           <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" name="consent" className="mt-1" />

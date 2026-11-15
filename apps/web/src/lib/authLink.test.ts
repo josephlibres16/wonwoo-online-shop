@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { parseAuthLink } from './authLink';
+import { passwordSchema } from '@wonwoo/shared';
+import { parseAuthLink, throwawayPassword } from './authLink';
+
+describe('throwawayPassword', () => {
+  it('meets the password rules and is never the same twice', () => {
+    const a = throwawayPassword();
+    expect(passwordSchema.safeParse(a).success).toBe(true);
+    expect(a.length).toBeGreaterThanOrEqual(40);
+    expect(throwawayPassword()).not.toBe(a);
+  });
+});
 
 describe('parseAuthLink', () => {
   it('reads a recovery link', () => {
@@ -26,10 +36,12 @@ describe('parseAuthLink', () => {
     expect(link.error).toMatch(/expired/);
   });
 
-  it('shows the description of another error', () => {
-    expect(parseAuthLink('#error=server_error&error_description=Something+odd').error).toBe(
-      'Something odd',
+  it('never shows the text the link carries (anyone can write it)', () => {
+    const link = parseAuthLink(
+      '#error=x&error_description=Your+account+is+locked.+Pay+a+fee+to+GCash+09170000000',
     );
+    expect(link.error).toBe('This link is not valid. Request a new one.');
+    expect(link.error).not.toMatch(/GCash|locked/);
   });
 
   it('leaves an ordinary hash alone', () => {

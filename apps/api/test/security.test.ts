@@ -188,6 +188,45 @@ describe('security: rateLimit middleware', () => {
       'x:ip:198.51.100.4',
     );
   });
+
+  it('a route-keyed limit cannot be used as middleware by mistake', async () => {
+    const { rateLimitKey } = await import('../src/middleware/rateLimit.js');
+    assert.throws(
+      () => rateLimitKey({ name: 'k', max: 1, windowSeconds: 60, by: 'key' }, {} as Request),
+      /needs enforceRateLimit/,
+    );
+  });
+});
+
+describe('security: receipt-check queue (X4)', () => {
+  it('runs at most N at once, queues M more, refuses the rest, and frees places', async () => {
+    const { createGate, GateFullError } = await import('../src/lib/gate.js');
+    const gate = createGate(2, 1);
+    const release: Array<() => void> = [];
+    const task = () => new Promise<void>((resolve) => release.push(resolve));
+    const a = gate.run(task);
+    const b = gate.run(task);
+    const c = gate.run(task);
+    assert.deepEqual(gate.stats(), { active: 2, waiting: 1 });
+    await assert.rejects(gate.run(task), (e) => e instanceof GateFullError);
+
+    release.shift()!();
+    await a;
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(gate.stats(), { active: 2, waiting: 0 }, 'the waiting task took the place');
+    release.shift()!();
+    release.shift()!();
+    await Promise.all([b, c]);
+    assert.deepEqual(gate.stats(), { active: 0, waiting: 0 });
+
+    await assert.rejects(
+      gate.run(() => {
+        throw new Error('boom');
+      }),
+      /boom/,
+    );
+    assert.deepEqual(gate.stats(), { active: 0, waiting: 0 }, 'a failed task frees its place');
+  });
 });
 
 describe('security: environment checks', () => {

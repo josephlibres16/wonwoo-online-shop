@@ -8,6 +8,7 @@ import {
   type SignUpInput,
 } from '@wonwoo/shared';
 import { ApiError, apiFetch, apiSend } from '../../lib/api';
+import { throwawayPassword } from '../../lib/authLink';
 import { setRememberMe, supabase } from '../../lib/supabase';
 import { AuthContext, type AuthContextValue } from './context';
 
@@ -107,22 +108,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signUp = useCallback(async (input: SignUpInput) => {
-    // Supabase Auth keeps the first password when an address signs up twice before it is confirmed.
-    // The API first drops a pending, never-confirmed account for this email, so nobody who signed up
-    // with someone else's address can keep their own password on it (security review A2).
-    try {
-      await apiSend('POST', '/signups/prepare', { email: input.email });
-    } catch (error) {
-      if (!(error instanceof ApiError) || error.status !== 429)
-        return { error: 'Something went wrong. Please try again.', needsVerification: false };
-      return {
-        error: 'Too many attempts. Please wait a few minutes and try again.',
-        needsVerification: false,
-      };
-    }
+    // No password yet: it is chosen from the confirmation link, by whoever owns the inbox (security
+    // review A2, X1). Supabase Auth needs one, so a random password nobody keeps is sent. The API
+    // first drops a stale, never-confirmed sign-up for this email, so its name and mobile are not
+    // kept; that step is housekeeping, and sign-up goes ahead if it fails or is rate-limited.
+    await apiSend('POST', '/signups/prepare', { email: input.email }).catch(() => undefined);
     const { data, error } = await supabase.auth.signUp({
       email: input.email,
-      password: input.password,
+      password: throwawayPassword(),
       options: {
         data: { full_name: input.full_name, mobile: input.mobile, consent: input.consent },
         emailRedirectTo: `${window.location.origin}/auth/callback`,

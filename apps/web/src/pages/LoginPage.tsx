@@ -50,7 +50,7 @@ export function LoginPage() {
     <AuthCard title="Log in" subtitle="Welcome back.">
       <form onSubmit={onSubmit} noValidate className="space-y-4">
         {params.get('verified') && (
-          <Notice tone="success">Email verified. You can log in now.</Notice>
+          <Notice tone="success">Your account is ready. Log in with your password.</Notice>
         )}
         {params.get('reset') && (
           <Notice tone="success">Password updated. Log in with your new password.</Notice>

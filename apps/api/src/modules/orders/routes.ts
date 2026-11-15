@@ -20,6 +20,7 @@ import {
 import { serviceClient } from '../../db/serviceClient.js';
 import { userClient } from '../../db/userClient.js';
 import { mapDbError, throwIfDbError } from '../../lib/dbErrors.js';
+import { GateFullError, createGate } from '../../lib/gate.js';
 import { parseRequest } from '../../lib/parseRequest.js';
 import { ReceiptFileError, inspectReceipt } from '../../lib/receiptFile.js';
 import { RECEIPTS_BUCKET, RECEIPT_LINK_SECONDS, withoutOrigin } from '../../lib/storage.js';
@@ -47,6 +48,8 @@ const noStore: RequestHandler = (_req, res, next) => {
 
 const notFound = () => new HttpError(404, 'not_found', 'Order not found');
 const actionLimit = rateLimit(limits.orderAction);
+// Receipt checks per API instance: 2 at a time (one downloads while the other decodes), 6 waiting.
+const receiptChecks = createGate(2, 6);
 
 /** `{order_id}/{user_id}/{upload_id}`: the only shape submit_payment accepts (migration 17). */
 const receiptPath = (orderId: string, userId: string, uploadId: string) =>
@@ -227,6 +230,7 @@ ordersRouter.post(
   authenticate,
   requireNotBlocked,
   rateLimit(limits.paymentSubmit),
+  rateLimit(limits.paymentSubmitIp),
   noStore,
   async (req, res) => {
     const orderId = orderIdParam(req);
@@ -252,19 +256,29 @@ ordersRouter.post(
       if (error) console.warn('receipts: could not delete a refused upload', error.message);
     };
 
-    const { data: blob, error: downloadError } = await storage.download(path);
-    if (downloadError || !blob) {
-      throw new HttpError(
-        400,
-        'upload_not_found',
-        "We couldn't find your uploaded receipt. Choose the file and upload it again.",
-      );
-    }
-
     let file;
     try {
-      file = inspectReceipt(Buffer.from(await blob.arrayBuffer()));
+      // One receipt is downloaded and checked at a time per API instance (security review X4).
+      file = await receiptChecks.run(async () => {
+        const { data: blob, error: downloadError } = await storage.download(path);
+        if (downloadError || !blob) {
+          throw new HttpError(
+            400,
+            'upload_not_found',
+            "We couldn't find your uploaded receipt. Choose the file and upload it again.",
+          );
+        }
+        return inspectReceipt(Buffer.from(await blob.arrayBuffer()));
+      });
     } catch (err) {
+      if (err instanceof GateFullError) {
+        res.setHeader('Retry-After', '30');
+        throw new HttpError(
+          503,
+          'busy',
+          'We are checking a lot of receipts right now. Please try again in a minute.',
+        );
+      }
       if (!(err instanceof ReceiptFileError)) throw err;
       await discard();
       throw new HttpError(400, err.code, err.message);

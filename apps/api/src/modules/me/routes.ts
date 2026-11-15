@@ -1,7 +1,5 @@
-import { createClient } from '@supabase/supabase-js';
 import { Router } from 'express';
 import { deleteAccountInputSchema, meResponseSchema, updateProfileSchema } from '@wonwoo/shared';
-import { getEnv } from '../../config/env.js';
 import { serviceClient } from '../../db/serviceClient.js';
 import { throwIfDbError } from '../../lib/dbErrors.js';
 import { parseRequest } from '../../lib/parseRequest.js';
@@ -39,25 +37,22 @@ meRouter.patch('/me', authenticate, rateLimit(limits.profileUpdate), async (req,
 // login removed. If removing the login fails, the profile is already marked deleted, so the account
 // is locked out (authenticate refuses it) and the login can be removed by hand.
 // Limited per account: without it, a stolen session could guess the password here at full speed.
+// The password is compared in the database (verify_user_password), not by signing in through Auth:
+// a sign-in from the server has no CAPTCHA token once CAPTCHA is on, and every check would come
+// from the API's own address and share Auth's per-address limit (security review X2).
 meRouter.post('/me/delete', authenticate, rateLimit(limits.accountDelete), async (req, res) => {
   const { userId, profile } = getAuth(req);
   const { password } = parseRequest(deleteAccountInputSchema, req.body);
   if (!profile.email) throw new HttpError(403, 'forbidden', 'This account cannot be deleted');
 
-  const env = getEnv();
-  const verifier = createClient(env.SUPABASE_URL, env.SUPABASE_ANON_KEY, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
-  const { error: passwordError } = await verifier.auth.signInWithPassword({
-    email: profile.email,
-    password,
-  });
-  if (passwordError) {
-    if (passwordError.status && passwordError.status >= 500) throw passwordError;
-    throw new HttpError(403, 'wrong_password', 'That password is not right.');
-  }
-
   const service = serviceClient();
+  const { data: matches, error: checkError } = await service.rpc('verify_user_password', {
+    p_user_id: userId,
+    p_password: password,
+  });
+  throwIfDbError(checkError);
+  if (matches !== true) throw new HttpError(403, 'wrong_password', 'That password is not right.');
+
   const { error } = await service.rpc('delete_account', { p_user_id: userId });
   throwIfDbError(error);
 

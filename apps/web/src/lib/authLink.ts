@@ -11,15 +11,18 @@ export interface AuthLink {
   error: string | null;
 }
 
+// Fixed messages only: the text in the link (error_description) is never shown, because anyone can
+// write a link to this site with their own "message" in it (security review X9).
+const LINK_ERRORS: Record<string, string> = {
+  otp_expired: 'This link has expired or was already used. Request a new one.',
+};
+
 export function parseAuthLink(hash: string): AuthLink {
   const params = new URLSearchParams(hash.replace(/^#/, ''));
   const code = params.get('error_code');
   let error: string | null = null;
   if (code || params.get('error')) {
-    error =
-      code === 'otp_expired'
-        ? 'This link has expired or was already used. Request a new one.'
-        : (params.get('error_description')?.replace(/\+/g, ' ') ?? 'This link is not valid.');
+    error = LINK_ERRORS[code ?? ''] ?? 'This link is not valid. Request a new one.';
   }
   const accessToken = params.get('access_token');
   return {
@@ -29,4 +32,14 @@ export function parseAuthLink(hash: string): AuthLink {
     refreshToken: params.get('refresh_token'),
     error,
   };
+}
+
+/**
+ * The password sent with a sign-up. Nobody knows or keeps it: the person chooses their real password
+ * from the confirmation link (security review X1). Meets the password rules (letters and a digit).
+ */
+export function throwawayPassword(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  // 64 hex characters + "a1": under bcrypt's 72-byte limit, always a letter and a digit.
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('') + 'a1';
 }
