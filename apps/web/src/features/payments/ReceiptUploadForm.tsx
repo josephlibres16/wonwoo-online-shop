@@ -70,6 +70,16 @@ function parseAmount(text: string): number | null {
 type Field = 'file' | 'reference' | 'amount' | 'date' | 'bank';
 type Phase = 'idle' | 'uploading' | 'checking';
 
+/** Top-to-bottom order on the page, and how the "missing" summary names each field. */
+const FIELD_ORDER: Field[] = ['bank', 'file', 'reference', 'amount', 'date'];
+const FIELD_LABEL: Record<Field, string> = {
+  bank: 'pick the account you paid into',
+  file: 'attach your receipt',
+  reference: 'enter the reference number',
+  amount: 'enter the amount sent',
+  date: 'check the date of transfer',
+};
+
 /** Errors that belong to the file: choose another file. */
 const FILE_ERRORS = new Set([
   'invalid_file_type',
@@ -187,7 +197,17 @@ export function ReceiptUploadForm({
       }
     }
     setErrors(next);
-    if (Object.values(next).some(Boolean) || !file || !parsed.success) return;
+    const missing = FIELD_ORDER.filter((f) => next[f]);
+    if (missing.length > 0) {
+      // Some of these sit above the button (the bank picker is in the card above), so say what is
+      // missing next to the button and bring the first one into view.
+      setFormError(`Before submitting, ${missing.map((f) => FIELD_LABEL[f]).join(', ')}.`);
+      const first = document.getElementById(`${id}-${missing[0]}-target`);
+      first?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      first?.querySelector<HTMLElement>('input, [tabindex]')?.focus({ preventScroll: true });
+      return;
+    }
+    if (!file || !parsed.success) return;
 
     const controller = new AbortController();
     abortRef.current = controller;
@@ -278,68 +298,73 @@ export function ReceiptUploadForm({
           )}{' '}
           to any account below, then upload your receipt. Pick the account you paid into.
         </p>
-        {bankAccounts.length === 0 ? (
-          <div className="mt-4">
-            <Notice tone="warning">
-              Payment accounts are not set up yet. Contact the shop before you transfer.
-            </Notice>
-          </div>
-        ) : (
-          <div
-            role="radiogroup"
-            aria-label="Account you paid into"
-            aria-describedby={errors.bank ? `${id}-bank-error` : undefined}
-            className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3"
-          >
-            {bankAccounts.map((a) => {
-              const selected = bankId === a.id;
-              return (
-                <label
-                  key={a.id}
-                  className={cn(
-                    'block cursor-pointer rounded-xl border-2 bg-white p-4 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-primary',
-                    selected
-                      ? 'border-primary bg-primary-soft'
-                      : 'border-line hover:border-primary/50',
-                  )}
-                >
-                  <input
-                    type="radio"
-                    name={`${id}-bank`}
-                    value={a.id}
-                    aria-label={`${a.bankName}, ${a.accountName}, ${a.accountNumber}`}
-                    checked={selected}
-                    onChange={() => {
-                      setBankId(a.id);
-                      setErrors((e) => ({ ...e, bank: undefined }));
-                    }}
-                    disabled={busy}
-                    className="sr-only"
-                  />
-                  <span className="flex items-start justify-between gap-2">
-                    <span className="text-lg font-extrabold">{a.bankName}</span>
-                    {selected && <Icon name="check" className="text-primary" />}
-                  </span>
-                  <span className="mt-1 block text-xs text-muted">Account name</span>
-                  <span className="block font-bold">{a.accountName}</span>
-                  <span className="mt-1 block text-xs text-muted">Account no.</span>
-                  <span className="block font-bold tracking-wider">
-                    {a.accountNumber}
-                    <CopyButton value={a.accountNumber.replace(/\s/g, '')} label="Account number" />
-                  </span>
-                  {a.instructions && (
-                    <span className="mt-2 block text-xs text-muted">{a.instructions}</span>
-                  )}
-                </label>
-              );
-            })}
-          </div>
-        )}
-        {errors.bank && (
-          <p id={`${id}-bank-error`} className="mt-2 text-sm text-bad">
-            {errors.bank}
-          </p>
-        )}
+        <div id={`${id}-bank-target`}>
+          {bankAccounts.length === 0 ? (
+            <div className="mt-4">
+              <Notice tone="warning">
+                Payment accounts are not set up yet. Contact the shop before you transfer.
+              </Notice>
+            </div>
+          ) : (
+            <div
+              role="radiogroup"
+              aria-label="Account you paid into"
+              aria-describedby={errors.bank ? `${id}-bank-error` : undefined}
+              className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3"
+            >
+              {bankAccounts.map((a) => {
+                const selected = bankId === a.id;
+                return (
+                  <label
+                    key={a.id}
+                    className={cn(
+                      'block cursor-pointer rounded-xl border-2 bg-white p-4 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-primary',
+                      selected
+                        ? 'border-primary bg-primary-soft'
+                        : 'border-line hover:border-primary/50',
+                    )}
+                  >
+                    <input
+                      type="radio"
+                      name={`${id}-bank`}
+                      value={a.id}
+                      aria-label={`${a.bankName}, ${a.accountName}, ${a.accountNumber}`}
+                      checked={selected}
+                      onChange={() => {
+                        setBankId(a.id);
+                        setErrors((e) => ({ ...e, bank: undefined }));
+                      }}
+                      disabled={busy}
+                      className="sr-only"
+                    />
+                    <span className="flex items-start justify-between gap-2">
+                      <span className="text-lg font-extrabold">{a.bankName}</span>
+                      {selected && <Icon name="check" className="text-primary" />}
+                    </span>
+                    <span className="mt-1 block text-xs text-muted">Account name</span>
+                    <span className="block font-bold">{a.accountName}</span>
+                    <span className="mt-1 block text-xs text-muted">Account no.</span>
+                    <span className="block font-bold tracking-wider">
+                      {a.accountNumber}
+                      <CopyButton
+                        value={a.accountNumber.replace(/\s/g, '')}
+                        label="Account number"
+                      />
+                    </span>
+                    {a.instructions && (
+                      <span className="mt-2 block text-xs text-muted">{a.instructions}</span>
+                    )}
+                  </label>
+                );
+              })}
+            </div>
+          )}
+          {errors.bank && (
+            <p id={`${id}-bank-error`} role="alert" className="mt-2 text-sm text-bad">
+              {errors.bank}
+            </p>
+          )}
+        </div>
       </Card>
 
       <Card className="border-2 border-primary">
@@ -350,7 +375,7 @@ export function ReceiptUploadForm({
         </p>
 
         <div className="mt-4 grid gap-4 md:grid-cols-2">
-          <div>
+          <div id={`${id}-file-target`}>
             <input
               id={`${id}-file`}
               type="file"
@@ -433,37 +458,43 @@ export function ReceiptUploadForm({
                 )}
               </div>
             )}
-            <TextField
-              id={`${id}-ref`}
-              label="Reference number"
-              value={reference}
-              onChange={(e) => setReference(e.target.value)}
-              error={errors.reference}
-              maxLength={100}
-              autoComplete="off"
-              disabled={busy}
-              placeholder="e.g. 0012 3456 7890"
-            />
+            <div id={`${id}-reference-target`}>
+              <TextField
+                id={`${id}-ref`}
+                label="Reference number"
+                value={reference}
+                onChange={(e) => setReference(e.target.value)}
+                error={errors.reference}
+                maxLength={100}
+                autoComplete="off"
+                disabled={busy}
+                placeholder="e.g. 0012 3456 7890"
+              />
+            </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <TextField
-                id={`${id}-amount`}
-                label="Amount sent (₱)"
-                inputMode="decimal"
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-                error={errors.amount}
-                disabled={busy}
-              />
-              <TextField
-                id={`${id}-date`}
-                label="Date of transfer"
-                type="date"
-                value={date}
-                max={manilaToday()}
-                onChange={(e) => setDate(e.target.value)}
-                error={errors.date}
-                disabled={busy}
-              />
+              <div id={`${id}-amount-target`}>
+                <TextField
+                  id={`${id}-amount`}
+                  label="Amount sent (₱)"
+                  inputMode="decimal"
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value)}
+                  error={errors.amount}
+                  disabled={busy}
+                />
+              </div>
+              <div id={`${id}-date-target`}>
+                <TextField
+                  id={`${id}-date`}
+                  label="Date of transfer"
+                  type="date"
+                  value={date}
+                  max={manilaToday()}
+                  onChange={(e) => setDate(e.target.value)}
+                  error={errors.date}
+                  disabled={busy}
+                />
+              </div>
             </div>
             {amountHint}
           </div>
