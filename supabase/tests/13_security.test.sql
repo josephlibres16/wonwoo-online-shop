@@ -184,5 +184,82 @@ select is(pg_temp.error_code(format('select public.log_receipt_view(%L, %L)', :'
 select ok((select sha256 is not null from public.receipts where payment_id = :'pay2'),
   'the fingerprint stays for duplicate checks');
 
+-- Migration 26: findings of the independent cross-check -------------------------------------------------
+-- X2: the account-deletion password check runs in the database.
+select ok(not has_function_privilege('authenticated', 'public.verify_user_password(uuid, text)', 'execute'),
+  'X2: browser roles cannot test passwords');
+update auth.users set encrypted_password = extensions.crypt('right-pass-1', extensions.gen_salt('bf'))
+ where id = :'buyer';
+select ok(public.verify_user_password(:'buyer', 'right-pass-1'), 'X2: the right password matches');
+select ok(not public.verify_user_password(:'buyer', 'wrong-pass-1'), 'X2: a wrong password does not');
+select ok(not public.verify_user_password(:'buyer', ''), 'X2: an empty password does not');
+select ok(not public.verify_user_password(:'staff', 'right-pass-1'), 'X2: a login without a password never matches');
+select ok(not public.verify_user_password(gen_random_uuid(), 'right-pass-1'), 'X2: an unknown account never matches');
+
+-- X3: payment account changes are mailed to the owners and the staff alert address.
+insert into public.settings (key, value) values ('staff_alert_email', to_jsonb('alerts-' || :'run' || '@test.local'))
+on conflict (key) do update set value = excluded.value;
+insert into public.bank_accounts (bank_name, account_name, account_number, updated_by)
+values ('Alert Bank ' || :'run', 'Shop', '1234-5678-9012', :'owner') returning id as nb \gset
+select ok(exists (select 1 from public.email_outbox
+                   where template = 'bank_account_changed' and payload ->> 'bank_account_id' = :'nb'
+                     and to_email = (select lower(email) from public.profiles where id = :'owner')
+                     and payload ->> 'action' = 'added' and payload ->> 'account_ending' = '9012'),
+  'X3: a new account is mailed to the owner, with the last 4 digits');
+select ok(exists (select 1 from public.email_outbox
+                   where template = 'bank_account_changed' and payload ->> 'bank_account_id' = :'nb'
+                     and to_email = 'alerts-' || :'run' || '@test.local'),
+  'X3: and to the staff alert address');
+select is((select count(*) from public.email_outbox
+            where template = 'bank_account_changed' and payload ->> 'bank_account_id' = :'nb'
+              and payload::text like '%1234-5678%'), 0::bigint,
+  'X3: the mail never carries the full number');
+select count(*) as mails_before from public.email_outbox where payload ->> 'bank_account_id' = :'nb' \gset
+update public.bank_accounts set sort = 9 where id = :'nb';
+select is((select count(*) from public.email_outbox where payload ->> 'bank_account_id' = :'nb'), :'mails_before'::bigint,
+  'X3: a sort-order change sends nothing');
+update public.bank_accounts set account_number = '0000-1111-4321', updated_by = :'owner' where id = :'nb';
+select ok(exists (select 1 from public.email_outbox
+                   where payload ->> 'bank_account_id' = :'nb' and payload ->> 'action' = 'changed'
+                     and payload ->> 'previous_ending' = '9012' and payload ->> 'account_ending' = '4321'
+                     and payload -> 'changed_fields' ? 'account number'),
+  'X3: a changed number is mailed with the old and new last digits');
+
+-- X8: staff cannot refund or reinstate their own order.
+select pg_temp.add_to_cart(:'staff', 'ONHAND-' || :'run', 1);
+select (pg_temp.place(:'staff', :'run') -> 'orders' -> 0) as o3j \gset
+select (:'o3j'::jsonb ->> 'id') as o3 \gset
+select (:'o3j'::jsonb ->> 'total_centavos')::integer as total3 \gset
+select pg_temp.pay(:'staff', :'o3', :total3, 'REF3' || :'run', :'run') as pay3 \gset
+select public.review_payment(:'owner', :'pay3', 'approve', :total3);
+select is(pg_temp.error_code(format($$select public.record_refund(%L, %L, 100, 'GCash', null, 'mine', 'own-key-1')$$,
+                                    :'staff', :'o3')),
+  'SELF_REVIEW', 'X8: staff cannot record a refund on their own order');
+select is(pg_temp.error_code(format($$select public.record_refund(%L, %L, 100, 'GCash', null, 'for staff', 'own-key-2')$$,
+                                    :'owner', :'o3')),
+  'OK', 'X8: another staff member can');
+
+select pg_temp.add_to_cart(:'staff', 'ONHAND-' || :'run', 1);
+select (pg_temp.place(:'staff', :'run') -> 'orders' -> 0) as o4j \gset
+select (:'o4j'::jsonb ->> 'id') as o4 \gset
+update public.orders set payment_due_at = now() - interval '1 minute' where id = :'o4';
+select public.expire_unpaid_orders();
+select pg_temp.pay(:'staff', :'o4', (:'o4j'::jsonb ->> 'total_centavos')::integer, 'REF4' || :'run', :'run') as pay4 \gset
+select is(pg_temp.error_code(format('select public.reinstate_order(%L, %L)', :'staff', :'o4')),
+  'SELF_REVIEW', 'X8: staff cannot reinstate their own cancelled order');
+select is(pg_temp.error_code(format('select public.reinstate_order(%L, %L)', :'owner', :'o4')),
+  'OK', 'X8: another staff member can');
+select is(pg_temp.inv1_violations(), 0::bigint, 'X8: stock still matches the holds');
+
+-- X11: the audit log keeps a staff note's length, not its text.
+insert into public.order_notes (order_id, author_id, body)
+values (:'o3', :'staff', 'Called Maria Santos on 09171234567');
+select is((select count(*) from public.audit_log
+            where entity = 'order_notes' and (after::text like '%Maria%' or after::text like '%0917123%')),
+  0::bigint, 'X11: note text is not in the audit log');
+select ok(exists (select 1 from public.audit_log
+                   where entity = 'order_notes' and after ->> 'body' = '[note, 34 characters]'),
+  'X11: its length is');
+
 select * from finish();
 rollback;

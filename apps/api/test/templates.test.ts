@@ -94,6 +94,29 @@ describe('email templates', () => {
     assert.match(mail.text, /Late upload/);
   });
 
+  it('bank_account_changed shows the old and new last digits and escapes names', () => {
+    const mail = renderEmail(
+      'bank_account_changed',
+      {
+        action: 'changed',
+        bank_name: 'GCash <b>',
+        account_name: 'Shop',
+        account_ending: '4321',
+        previous_ending: '9012',
+        changed_fields: ['account number'],
+        is_active: true,
+        changed_by: 'Owner',
+        changed_at: '2026-11-15T03:00:00Z',
+      },
+      data,
+    );
+    assert.match(mail.subject, /payment account was changed/);
+    assert.match(mail.text, /Account number: ending in 4321/);
+    assert.match(mail.text, /Was: ending in 9012/);
+    assert.match(mail.html, /GCash &lt;b&gt;/);
+    assert.match(mail.html, /shop\.example\.com\/admin\/settings/);
+  });
+
   it('every queued template name has a template', () => {
     const queued: TemplateName[] = [
       'order_placed',
@@ -109,6 +132,7 @@ describe('email templates', () => {
       'order_shipped',
       'order_delivered',
       'refund_recorded',
+      'bank_account_changed',
     ];
     assert.deepEqual([...TEMPLATE_NAMES].sort(), queued.sort());
   });

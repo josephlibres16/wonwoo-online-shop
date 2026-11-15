@@ -66,6 +66,7 @@ export const TEMPLATE_NAMES = [
   'order_shipped',
   'order_delivered',
   'refund_recorded',
+  'bank_account_changed',
 ] as const;
 export type TemplateName = (typeof TEMPLATE_NAMES)[number];
 
@@ -386,6 +387,43 @@ function draft(name: TemplateName, payload: Payload, data: EmailData): Draft {
           link,
         ],
       };
+    case 'bank_account_changed': {
+      // To the owners and the staff alert address (security review X3). Only the last 4 digits.
+      const added = payload.action === 'added';
+      const ending = str(payload.account_ending);
+      const before = str(payload.previous_ending);
+      const fields = Array.isArray(payload.changed_fields)
+        ? payload.changed_fields.filter((f): f is string => typeof f === 'string')
+        : [];
+      const when = formatDue(str(payload.changed_at));
+      return {
+        subject: added ? 'A payment account was added' : 'A payment account was changed',
+        heading: added ? 'Payment account added' : 'Payment account changed',
+        blocks: [
+          {
+            rows: [
+              ['Bank / e-wallet', str(payload.bank_name) ?? '-'],
+              ['Account name', str(payload.account_name) ?? '-'],
+              ['Account number', ending ? `ending in ${ending}` : '-'],
+              ...(before ? ([['Was', `ending in ${before}`]] as Row[]) : []),
+              ...(fields.length ? ([['Changed', fields.join(', ')]] as Row[]) : []),
+              ['Shown at checkout', payload.is_active === false ? 'No' : 'Yes'],
+              ['By', str(payload.changed_by) ?? '-'],
+              ...(when ? ([['When', when]] as Row[]) : []),
+            ],
+          },
+          {
+            p: 'Customers pay into these accounts. If you did not make this change, sign in, correct the account and change your password now.',
+          },
+          {
+            link: {
+              label: 'Check payment accounts',
+              href: `${data.siteUrl.replace(/\/$/, '')}/admin/settings`,
+            },
+          },
+        ],
+      };
+    }
     case 'refund_recorded': {
       const ref = str(payload.reference_number);
       return {
