@@ -8,6 +8,7 @@ K-pop merch shop for the Philippines: pre-orders and on-hand items, paid by bank
 - `docs/architecture.md` — phase 0 design: folder structure, tables, RLS matrix, transaction functions, state machine, API routes. **Build against this.** If a change is needed, update the document in the same commit.
 - `docs/spec-review.md` — contradictions and gaps found in the spec, with the default chosen for each (A1…E3). The architecture uses these defaults.
 - `docs/build-plan.md` — build phases in order, with the model and effort for each.
+- `docs/security-review.md` — phase 13 audit: findings, what was fixed, what was accepted, and the launch checklist for production settings.
 - `docs/design/` — Concept D (Marketplace) mockups. Match these when building UI:
   - `home.webp` — top strip, header, category sidebar, hero, trust strip, cut-off countdown, shop by artist, best sellers, footer
   - `product-page.webp` — gallery, badges, version picker, pre-order countdown box, POB bar, quantity + limit, info cards, tabs
@@ -47,7 +48,8 @@ Run from the repo root (Node 22+; npm workspaces `@wonwoo/web`, `@wonwoo/api`, `
 - Design-system showcase (dev server only): http://localhost:5173/ui. Components live in `apps/web/src/components/ui`, the site shell in `components/layout`, tokens in `src/index.css`.
 - Health check: `GET http://localhost:3001/api/v1/health`
 - Regenerate the PSGC address data (`apps/api/src/lib/psgc/psgc.json`, bundled into the API) after a PSA update: `node scripts/build-psgc.mjs`
-- Build: `npm run build` · Typecheck: `npm run typecheck`
+- Production build served locally with the API (CSP active, same port as dev): `npm run preview` (after `npm run build`)
+- Build: `npm run build` · Typecheck: `npm run typecheck` · Bundle check (no secrets, no source maps, CSP present): `npm run check:bundle`
 - Lint: `npm run lint` · Format: `npm run format` (check only: `npm run format:check`)
 - Unit tests, no services needed (API, shared and web): `npm test`. Per workspace: `npm run test:unit -w @wonwoo/api`, `npm test -w @wonwoo/shared`, `npm test -w @wonwoo/web` (Vitest + Testing Library)
 - Database tests: `npm run test:db` (same as `npx supabase test db`)
@@ -67,7 +69,9 @@ Run from the repo root (Node 22+; npm workspaces `@wonwoo/web`, `@wonwoo/api`, `
 - **Stock and POB slot changes happen only inside a database transaction** (row locks or a single SQL function). Holds are taken when an order is placed and released on cancel or unpaid timeout; a rejected receipt keeps the POB slot so the customer can upload again (spec A3). Two buyers must never get the last item.
 - **Per-customer limits count all of the customer's orders**, not just the current cart.
 - **Receipts live only in the private bucket**, opened through short-lived signed URLs for staff. Validate file type and size on the server (JPG, PNG, PDF, max 5 MB).
-- **Every admin action is written to the audit log** (who, what, when).
+- **Every admin action is written to the audit log** (who, what, when). The log never stores a customer's name, email or mobile.
+- **Every route needs a login unless it is on the public list** in `apps/api/test/security.test.ts`, and every write route that a script could hammer gets a limit from `apps/api/src/middleware/rateLimit.ts`.
+- **Never adopt a session from a URL** in the web app (`detectSessionInUrl` stays off); email links end on the login page.
 - **Never commit `.env`** or any secret. Service-role keys stay server-side only.
 - Region is the Philippines; currency is PHP (₱).
 

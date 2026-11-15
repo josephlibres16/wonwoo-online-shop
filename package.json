@@ -12,6 +12,7 @@
   ],
   "scripts": {
     "dev": "concurrently -n api,web -c blue,magenta \"npm run dev -w @wonwoo/api\" \"npm run dev -w @wonwoo/web\"",
+    "preview": "concurrently -n api,web -c blue,magenta \"npm run dev -w @wonwoo/api\" \"npm run preview -w @wonwoo/web -- --port 5173 --strictPort\"",
     "build": "npm run build --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "lint": "eslint .",

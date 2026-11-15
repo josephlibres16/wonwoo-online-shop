@@ -313,7 +313,7 @@ Other protections at the database level:
 - **Error codes:** `RECEIPT_ALREADY_USED`, `ORDER_CANCELLED`, `ORDER_CLOSED`, `LATE_WINDOW_PASSED` → 409; `INVALID_AMOUNT`, `REFERENCE_REQUIRED`, `INVALID_DATE`, `INVALID_RECEIPT`, `INVALID_BANK_ACCOUNT` → 400; file refusals are 400 `invalid_file_type`, `unreadable_file`, `file_too_large`, `upload_not_found`.
 - **Balance due** = total − approved payments (A1); pending payments are reported separately (`pendingCentavos`) and do not reduce it until staff approve them.
 - `GET /payments/:id/receipt-link` is limited to the caller's own payments, staff included; staff open receipts through the audited admin route in phase 8. `receipts` is read with the service client only after the ownership check as the caller.
-- **Not done yet:** the receipt-upload rate limit (10 per hour, phase 14 with the other limits); the daily cleanup of uploads that never became a payment (phase 11 jobs: objects in `receipts` with no `receipts` row, older than a day).
+- **Done in phase 13** (see the phase 13 notes in §9): the receipt-upload rate limit and the daily cleanup of uploads that never became a payment. _Earlier note:_ the receipt-upload rate limit (10 per hour, phase 14 with the other limits); the daily cleanup of uploads that never became a payment (phase 11 jobs: objects in `receipts` with no `receipts` row, older than a day).
 - **Tests:** pgTAP `08_receipts` (path rules, double submit, phash look-alikes); API tests in `apps/api/test` (`npm test -w @wonwoo/api`, Node's test runner via tsx): file checks as unit tests, and integration tests against the local stack (skipped when it is not running) covering ownership of every route, forged upload paths, the bucket's 5 MB limit, a renamed non-image refused and deleted, and a short payment followed by a second one.
 
 ## 9. API routes
@@ -343,7 +343,7 @@ Catalog responses are cached at the CDN (`s-maxage=30, stale-while-revalidate=30
 - Each product carries a computed `state`: `open`, `scheduled` (`opens_at` in the future), `closed` (pre-order batch closed or past cut-off) or `sold_out`. It is for display; `place_order` still decides.
 - Best sellers rank by `private.product_units_sold()` (units on orders that are not cancelled or refunded), a security-definer helper granted to the browser roles like the policy helpers; only the ordering and no per-order data reach the client.
 - Image paths starting with `/` or `http` are used as they are (the dev seed uses `apps/web/public/sample/*.svg`); other paths are public URLs in the `media` bucket.
-- Not done yet: the rate limit on `/search/suggest` (60 per minute, phase 14 with the other limits).
+- The rate limit on `/search/suggest` (60 per minute) was added in phase 13.
 
 ### Customer (logged in)
 
@@ -373,7 +373,7 @@ Catalog responses are cached at the CDN (`s-maxage=30, stale-while-revalidate=30
 - `POST /checkout` requires the `Idempotency-Key` header (`idempotency_key_required` otherwise); the web keeps one key per click and reuses it only after a network or 5xx error. The API retries `place_order` up to 3 times on `40P01` / `40001` (safe because of the key) and answers 201, or 200 with `replayed: true` for a replay. If the profile has no consent yet and the body has `consent: true`, consent is recorded before `place_order`. A new address is validated against PSGC and saved after the order only when asked.
 - PSGC: `apps/api/src/lib/psgc/psgc.json` (regions, provinces, cities/municipalities, barangays, 10-digit codes) is generated from the public PSGC API (psgc.gitlab.io, PSA data) by `node scripts/build-psgc.mjs` and bundled into the API. Public `GET /psgc/regions`, `/psgc/regions/:code/provinces`, `/psgc/regions/:code/cities?province=`, `/psgc/cities/:code/barangays` (cached a day). NCR and a few independent cities have no province (`province=none`). Addresses store codes and the names the API looked up; names from the client are never used.
 - Seed: the demo sales belong to `buyer@wonwoo.test` (same password), so `customer@wonwoo.test` starts with no orders and no limits used up.
-- Not done yet: the checkout rate limit (20 per hour, phase 14 with the other limits).
+- The checkout rate limit (20 per hour) was added in phase 13.
 
 ### Staff (`/admin`)
 
@@ -446,6 +446,17 @@ Catalog responses are cached at the CDN (`s-maxage=30, stale-while-revalidate=30
 - **Secrets:** the service-role key, email key and cron secret exist only in the API's environment. The browser bundle gets the Supabase URL and anon key only.
 - **Blocked customers** can log in and see their orders but cannot check out or upload.
 
+**Phase 13 implementation notes (security review; full findings in `docs/security-review.md`).**
+
+- **Rate limits** are built: `middleware/rateLimit.ts` calls `check_rate_limit` with a key per user (`name:u:<id>`, after `authenticate`) or per IP (`name:ip:<address>`, IPv6 by /64). Over the limit: 429 `rate_limited` with `Retry-After`. The numbers are the `limits` object in that file (checkout 20/h, receipt upload link 10/h, payment submit 20/h, account deletion 5 per 15 min, search suggest 60/min/IP, catalog list 120/min/IP, guest cart 60/min/IP, and small per-minute limits on cart, address, profile and order writes). `TRUST_PROXY` (default 1 in production, 0 otherwise) sets the Express `trust proxy` hop count so `req.ip` is the visitor. Old counter rows are removed hourly by pg_cron (`purge-rate-limits`).
+- **Headers:** every API response gets `nosniff`, `X-Frame-Options: DENY`, `frame-ancestors 'none'`, `Referrer-Policy: no-referrer` and `Cache-Control: private, no-store`; only catalog, site, PSGC and courier routes opt in to the CDN cache (`publicCache`). The web app's headers are in `vercel.json`; its Content-Security-Policy is a `<meta>` written at build time by a plugin in `apps/web/vite.config.ts` from `VITE_SUPABASE_URL` (`script-src 'self'`). `npm run check:bundle` (CI) checks the built bundle for secrets, source maps and the CSP.
+- **Email links never sign the browser in** (replaces the PKCE open item in §7): `detectSessionInUrl` is off, the link's tokens are read once (`lib/authLink.ts`) and wiped from the URL. A confirmation link ends on `/login?verified=1`; a reset link's session is used once in a throwaway client (`setPasswordWithLink`) to set the password, then the person logs in.
+- **Sign-up guard:** the web calls `POST /signups/prepare { email }` (public, 10/h/IP, always 204) before `supabase.auth.signUp`. `discard_unconfirmed_signup` removes a never-confirmed, never-used login for that address (older than 60 s), because Supabase Auth keeps the first password when an address signs up twice. `set_staff_role` needs a confirmed email (`EMAIL_NOT_CONFIRMED`, 409).
+- **Refunds are idempotent:** `record_refund(…, p_idempotency_key)`; `POST /admin/orders/:id/refunds` requires the `Idempotency-Key` header (one per refund form); a repeat returns the recorded refund.
+- **Files:** `POST /api/v1/jobs/cleanup-files` (cron secret; pg_cron `cleanup-files`, daily 19:00 UTC through `private.ping_job`) deletes, through the Storage API, what `files_to_delete` lists: objects in `receipts` with no `receipts` row and objects under `media/uploads/`, both older than a day; and receipt files whose order has been delivered, cancelled or refunded and unchanged for `receipt_retention_days` (setting, default 180, not public). Those receipts get `file_deleted_at`; the row and its fingerprints stay; receipt links then answer 410 `receipt_deleted`. Account deletion does not delete receipt files sooner.
+- **Other database changes (migration 23):** `anon` holds `SELECT` on the public catalog tables only, and browser roles hold no `TRIGGER` / `REFERENCES`; at most 5 pending payments per order (`TOO_MANY_PENDING`, 409); `banners.link_url` CHECK; the audit trigger no longer stores `email`, `full_name` or `mobile` values for `profiles`.
+- **Environment:** `CRON_SECRET` must be 32+ characters when `NODE_ENV=production` (the API refuses to start otherwise).
+
 ## 10. Decisions to confirm before phase 2
 
 These are the defaults built into this document. Changing one after the migrations exist costs real rework.
@@ -470,4 +481,4 @@ These are the defaults built into this document. Changing one after the migratio
 - **Phase 7** — §8, `submit_payment`.
 - **Phase 8** — `review_payment`, `payment_checks`, invariants 5–7.
 - **Phase 11** — done: outbox worker, templates, pg_cron ping (§9 "Internal").
-- **Phase 13** — audit against §1, §7 and the invariants.
+- **Phase 13** — done: `docs/security-review.md` (findings, fixes, launch checklist) and the phase 13 notes in §9.

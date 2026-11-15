@@ -52,9 +52,30 @@ The pgTAP helpers `pg_temp.inv1_violations()`, `inv2_violations()`, `inv5_violat
 | Job route protected by `CRON_SECRET`                                                                         | `emails.integration` (missing or wrong secret: 401), `jobs.test` (secret unset: 503, also on GET), `emails.integration` (rate limit exhausted: 429). Senders: `senders.test` (Resend, Brevo, Mailpit request shape and errors)                                                                                                                                                                                |
 | Guest cart merges into the account at login                                                                  | DB: `07_cart_checkout` (`cart_merge`, larger quantity wins). Web: `CartProvider.test.tsx` (merge once and clear, failed merge keeps the guest cart). `guestCart.test.ts` (caps, bad storage). Redirect safety: `safeNext.test.ts`                                                                                                                                                                             |
 
+## Security review (phase 13)
+
+Each finding in `docs/security-review.md` that was fixed has a test that fails without the fix.
+
+| Finding                                             | Proven by                                                                                                                                                                             |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Every route needs a login unless on the public list | `security.test`: walks the Express router and calls every route without a token (401, never cacheable). Adding a public route means adding it to that list                            |
+| A2 squatted sign-up, staff need a confirmed email   | `13_security` (discard, 60 s grace, confirmed account untouched, `EMAIL_NOT_CONFIRMED`); `security.integration` A2                                                                    |
+| R1, R2 rate limits                                  | `security.test` (middleware with a fake counter, keys, IPv6 /64); `security.integration` (11th upload link 429, 6th deletion attempt 429); `13_security` (counter, hourly cleanup)    |
+| M1 refund recorded once                             | `13_security` (same key returns the same refund); `security.integration` (two parallel calls, one row, order not flipped to refunded)                                                 |
+| U1, P2 file cleanup and receipt retention           | `13_security` (`files_to_delete`: old orphans yes, fresh and stored pictures no, retention setting, fingerprint kept); `security.integration` (job needs the secret, 410 on links)    |
+| U2 at most 5 pending receipts per order             | `13_security`, `security.integration`                                                                                                                                                 |
+| H1, C1, E1 headers, cache, body errors              | `security.test` (headers on every response, 400 / 413); `security.integration` (private routes `no-store`, catalog cached only without a login); `npm run check:bundle` (CSP in dist) |
+| A1 email links never sign in                        | `authLink.test.ts` (parsing); checked by hand in the browser (no session in storage after a confirmation or reset link)                                                               |
+| P1 no personal details in the audit log             | `13_security`, `security.integration`                                                                                                                                                 |
+| D1 least-privilege grants                           | `13_security` (browser roles hold `SELECT` only; `anon` on catalog tables only); `01_rls` (`42501` for anon on orders, profiles, stock, bank accounts)                                |
+| W1 links                                            | `markdown.test.tsx` (`javascript:`, `//host`, `/\\host` stay text); `13_security` (banner link CHECK)                                                                                 |
+| S1 job secret length                                | `security.test` (production refuses a short `CRON_SECRET`)                                                                                                                            |
+| Secrets in the web bundle                           | `npm run check:bundle` after `npm run build` (CI `checks` job): no service-role JWT, secret key or server-only variable name, no source maps                                          |
+
 ### Not proven by a test
 
-- **`.env` is never committed.** A `.gitignore` rule, not a test. A secret scan is for the phase 13 security review.
+- **`.env` is never committed.** A `.gitignore` rule, not a test. The phase 13 review scanned the whole git history (clean); CI does not repeat that scan.
+- **The Vercel response headers and `TRUST_PROXY` behind Vercel.** In `vercel.json` and the env, but nothing is deployed yet; see the launch checklist in `docs/security-review.md`.
 - **Vercel's 4.5 MB body limit.** It belongs to the platform; the code avoids it by design (signed upload links); `receipts.integration` shows the upload going to storage, not through the API.
 - **Resend and Brevo against the real services.** The senders are tested with a mocked `fetch`. The first real send needs a key and a verified sender domain.
 - **Browser end-to-end.** No Playwright suite in this phase. Checkout, receipt upload and the admin queue are covered through the API and the database only, not through the UI.
@@ -87,7 +108,12 @@ PUBLIC_SITE_URL=http://localhost:5173
 
 # Shared secret for POST/GET /api/v1/jobs/send-emails (Authorization: Bearer <secret>).
 # Unset = the route answers 503. Must match the `cron_secret` value in Supabase Vault.
+# In production it must be 32 or more characters (the API refuses to start otherwise).
 CRON_SECRET=
+
+# Proxies in front of the API, so rate limits see the visitor's address. Vercel: 1.
+# Leave empty locally (default: 1 when NODE_ENV=production, else 0).
+TRUST_PROXY=
 ```
 
 `apps/web/.env.example`:
