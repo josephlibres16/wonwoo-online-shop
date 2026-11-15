@@ -3,11 +3,13 @@ import { z } from 'zod';
 import { INFO_PAGE_SLUGS, pageSchema, publicSiteSchema } from '@wonwoo/shared';
 import { userClient } from '../../db/userClient.js';
 import { HttpError } from '../../middleware/errorHandler.js';
+import { publicCache } from '../../middleware/securityHeaders.js';
 
 // Public site data (architecture §9 Public): what the customer layout and the info pages read. Both
 // run as the caller, so RLS decides: `settings` shows only `is_public` rows, `pages` is public.
 // The catalog router's cache headers already cover these (same CDN rules).
 export const siteRouter = Router();
+siteRouter.use(['/site', '/pages'], publicCache);
 
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
 

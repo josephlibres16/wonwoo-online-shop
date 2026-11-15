@@ -6,7 +6,8 @@ import { Link } from 'react-router-dom';
 // - or * lists, 1. lists, paragraphs, **bold**, *italic*, [text](link). Links may go to https:,
 // http:, mailto: or a path on this site; anything else is shown as plain text.
 
-const SAFE_LINK = /^(https?:\/\/|mailto:|\/(?!\/))/i;
+// A site path starts with one slash: "//host" and "/\\host" are other sites to a browser.
+export const SAFE_LINK = /^(https?:\/\/|mailto:|\/(?![/\\]))/i;
 
 function inline(text: string, keyBase: string): ReactNode[] {
   const out: ReactNode[] = [];

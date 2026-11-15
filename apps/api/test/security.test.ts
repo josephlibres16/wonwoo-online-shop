@@ -1,0 +1,211 @@
+import assert from 'node:assert/strict';
+import type { Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { after, before, describe, it } from 'node:test';
+import type { Request } from 'express';
+
+// Security review regression tests that need no database (fake connection settings): every route
+// needs a login unless it is on the public list, the security headers, the body errors, the client
+// address used for limits, and the rate-limit middleware with a fake counter.
+
+process.env.SUPABASE_URL = 'http://127.0.0.1:1';
+process.env.SUPABASE_ANON_KEY = 'anon-not-used';
+process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-not-used';
+delete process.env.CRON_SECRET;
+
+/** Routes a visitor may call without a token. Adding a route here is a decision, not a default. */
+const PUBLIC_ROUTES = new Set([
+  'GET /health',
+  'GET /categories',
+  'GET /artists',
+  'GET /home',
+  'GET /products',
+  'GET /products/:slug',
+  'GET /search/suggest',
+  'GET /site',
+  'GET /pages/:slug',
+  'GET /psgc/regions',
+  'GET /psgc/regions/:code/provinces',
+  'GET /psgc/regions/:code/cities',
+  'GET /psgc/cities/:code/barangays',
+  'GET /couriers',
+  'POST /cart/guest',
+  'POST /signups/prepare',
+]);
+
+interface Layer {
+  route?: { path: string | string[]; methods: Record<string, boolean> };
+  handle?: { stack?: Layer[] };
+}
+
+function listRoutes(stack: Layer[], out: string[] = []): string[] {
+  for (const layer of stack) {
+    if (layer.route) {
+      const paths = Array.isArray(layer.route.path) ? layer.route.path : [layer.route.path];
+      for (const path of paths)
+        for (const method of Object.keys(layer.route.methods))
+          out.push(`${method.toUpperCase()} ${path}`);
+    } else if (layer.handle?.stack) {
+      listRoutes(layer.handle.stack, out);
+    }
+  }
+  return out;
+}
+
+describe('security: the app without a database', () => {
+  let server: Server;
+  let base = '';
+  let routes: string[] = [];
+
+  before(async () => {
+    const { createApp } = await import('../src/app.js');
+    const app = createApp();
+    routes = listRoutes((app as unknown as { router: { stack: Layer[] } }).router.stack);
+    server = app.listen(0);
+    await new Promise((r) => server.once('listening', r));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1`;
+  });
+  after(() => new Promise((r) => server.close(r)));
+
+  it('finds the routes (the walk over the router still works)', () => {
+    assert.ok(routes.length > 60, `only ${routes.length} routes found`);
+    for (const known of ['POST /checkout', 'GET /admin/orders', 'POST /me/delete'])
+      assert.ok(routes.includes(known), `${known} is missing from the route list`);
+  });
+
+  it('every route outside the public list refuses a call without a token', async () => {
+    const id = '00000000-0000-4000-8000-000000000000';
+    for (const route of routes) {
+      if (PUBLIC_ROUTES.has(route)) continue;
+      const [method, path] = route.split(' ') as [string, string];
+      const url = base + path.replace(/:\w+/g, id);
+      const res = await fetch(url, {
+        method,
+        headers: method === 'GET' ? {} : { 'Content-Type': 'application/json' },
+        body: method === 'GET' ? undefined : '{}',
+      });
+      // Job routes are behind the cron secret instead: 503 while it is not configured.
+      const expected = path.startsWith('/jobs/') ? 503 : 401;
+      assert.equal(res.status, expected, `${route} answered ${res.status} without a token`);
+      assert.match(res.headers.get('cache-control') ?? '', /no-store/, `${route} may be cached`);
+    }
+  });
+
+  it('the public list has no stale entries', () => {
+    for (const route of PUBLIC_ROUTES)
+      assert.ok(routes.includes(route), `${route} no longer exists`);
+  });
+
+  it('sends the security headers on every response, and never caches by default', async () => {
+    for (const path of ['/health', '/nope', '/me']) {
+      const res = await fetch(base + path);
+      assert.equal(res.headers.get('x-content-type-options'), 'nosniff', path);
+      assert.equal(res.headers.get('x-frame-options'), 'DENY', path);
+      assert.equal(res.headers.get('referrer-policy'), 'no-referrer', path);
+      assert.match(
+        res.headers.get('content-security-policy') ?? '',
+        /frame-ancestors 'none'/,
+        path,
+      );
+      assert.equal(res.headers.get('cache-control'), 'private, no-store', path);
+      assert.equal(res.headers.get('x-powered-by'), null, path);
+    }
+  });
+
+  it('answers 400 for broken JSON and 413 for a body over the limit, not 500', async () => {
+    const post = (body: string) =>
+      fetch(`${base}/cart/guest`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+      });
+    const broken = await post('{bad');
+    assert.equal(broken.status, 400);
+    assert.equal(((await broken.json()) as { error: { code: string } }).error.code, 'invalid_json');
+    const big = await post(JSON.stringify({ items: [], pad: 'x'.repeat(200_000) }));
+    assert.equal(big.status, 413);
+  });
+});
+
+describe('security: client address for rate limits', () => {
+  it('uses IPv4 as it is and an IPv6 /64 prefix', async () => {
+    const { clientIp } = await import('../src/lib/clientIp.js');
+    assert.equal(clientIp({ ip: '203.0.113.7' }), '203.0.113.7');
+    assert.equal(clientIp({ ip: '::ffff:203.0.113.7' }), '203.0.113.7');
+    assert.equal(clientIp({ ip: '2001:db8:1:2:aaaa:bbbb:cccc:dddd' }), '2001:db8:1:2::/64');
+    assert.equal(clientIp({ ip: '2001:db8:1:2::1' }), '2001:db8:1:2::/64');
+    assert.equal(
+      clientIp({ ip: '2001:0db8:0001:0002:ffff::9' }),
+      clientIp({ ip: '2001:db8:1:2::1' }),
+      'two addresses in one /64 share a key',
+    );
+    assert.equal(clientIp({ ip: undefined }), 'unknown');
+  });
+});
+
+describe('security: rateLimit middleware', () => {
+  it('lets calls through up to the limit, then answers 429 with Retry-After', async () => {
+    const { rateLimit } = await import('../src/middleware/rateLimit.js');
+    const { HttpError } = await import('../src/middleware/errorHandler.js');
+    const counts = new Map<string, number>();
+    const fake = async (key: string, _window: number, max: number) => {
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+      return counts.get(key)! <= max;
+    };
+    const limit = rateLimit({ name: 't', max: 2, windowSeconds: 60, by: 'user' }, fake);
+    const headers = new Map<string, string>();
+    const res = { setHeader: (k: string, v: string) => headers.set(k, v) };
+    const call = async (userId: string) => {
+      let passed = false;
+      await limit({ auth: { userId } } as unknown as Request, res as never, () => {
+        passed = true;
+      });
+      return passed;
+    };
+    assert.ok(await call('a'));
+    assert.ok(await call('a'));
+    await assert.rejects(call('a'), (e) => e instanceof HttpError && e.status === 429);
+    assert.match(headers.get('Retry-After') ?? '', /^\d+$/);
+    assert.ok(await call('b'), 'another account has its own counter');
+    assert.deepEqual([...counts.keys()], ['t:u:a', 't:u:b']);
+  });
+
+  it('refuses to run a per-user limit before authenticate (no shared bucket by mistake)', async () => {
+    const { rateLimit } = await import('../src/middleware/rateLimit.js');
+    const limit = rateLimit({ name: 't', max: 1, windowSeconds: 60, by: 'user' }, async () => true);
+    await assert.rejects(
+      Promise.resolve(limit({} as Request, {} as never, () => {})),
+      /needs authenticate/,
+    );
+  });
+
+  it('keys an IP limit by the caller address', async () => {
+    const { rateLimitKey } = await import('../src/middleware/rateLimit.js');
+    assert.equal(
+      rateLimitKey({ name: 'x', max: 1, windowSeconds: 60, by: 'ip' }, {
+        ip: '198.51.100.4',
+      } as Request),
+      'x:ip:198.51.100.4',
+    );
+  });
+});
+
+describe('security: environment checks', () => {
+  it('refuses a short CRON_SECRET in production and defaults TRUST_PROXY by environment', async () => {
+    const mod = await import('../src/config/env.js');
+    const parse = (extra: Record<string, string>) =>
+      mod.envSchema.safeParse({
+        SUPABASE_URL: 'http://127.0.0.1:1',
+        SUPABASE_ANON_KEY: 'a',
+        SUPABASE_SERVICE_ROLE_KEY: 's',
+        ...extra,
+      });
+    assert.equal(parse({ NODE_ENV: 'production', CRON_SECRET: 'short' }).success, false);
+    const ok = parse({ NODE_ENV: 'production', CRON_SECRET: 'x'.repeat(32) });
+    assert.ok(ok.success);
+    assert.equal(ok.data.TRUST_PROXY, 1);
+    const dev = parse({ CRON_SECRET: 'short' });
+    assert.ok(dev.success);
+    assert.equal(dev.data.TRUST_PROXY, 0);
+  });
+});

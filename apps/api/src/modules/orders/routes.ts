@@ -25,6 +25,7 @@ import { ReceiptFileError, inspectReceipt } from '../../lib/receiptFile.js';
 import { RECEIPTS_BUCKET, RECEIPT_LINK_SECONDS, withoutOrigin } from '../../lib/storage.js';
 import { authenticate, getAuth, requireNotBlocked } from '../../middleware/auth.js';
 import { HttpError } from '../../middleware/errorHandler.js';
+import { limits, rateLimit } from '../../middleware/rateLimit.js';
 import {
   CUSTOMER_ORDER_SELECT,
   customerOrderRowSchema,
@@ -45,6 +46,7 @@ const noStore: RequestHandler = (_req, res, next) => {
 };
 
 const notFound = () => new HttpError(404, 'not_found', 'Order not found');
+const actionLimit = rateLimit(limits.orderAction);
 
 /** `{order_id}/{user_id}/{upload_id}`: the only shape submit_payment accepts (migration 17). */
 const receiptPath = (orderId: string, userId: string, uploadId: string) =>
@@ -140,7 +142,7 @@ ordersRouter.get('/orders/:orderNumber', authenticate, noStore, async (req, res)
 
 // Ownership is checked as the caller (another customer's order is a 404). The database decides the
 // rest: cancel_order refuses an order that is not awaiting payment, and (A5) one with money approved.
-ordersRouter.post('/orders/:id/cancel', authenticate, noStore, async (req, res) => {
+ordersRouter.post('/orders/:id/cancel', authenticate, actionLimit, noStore, async (req, res) => {
   const orderId = orderIdParam(req);
   if (!(await loadOrder(req, { id: orderId }))) throw notFound();
   const { error } = await serviceClient().rpc('cancel_order', {
@@ -155,7 +157,7 @@ ordersRouter.post('/orders/:id/cancel', authenticate, noStore, async (req, res) 
 });
 
 // "Order received": set_order_status lets the customer make this one move (shipped to delivered).
-ordersRouter.post('/orders/:id/received', authenticate, noStore, async (req, res) => {
+ordersRouter.post('/orders/:id/received', authenticate, actionLimit, noStore, async (req, res) => {
   const orderId = orderIdParam(req);
   if (!(await loadOrder(req, { id: orderId }))) throw notFound();
   const { error } = await serviceClient().rpc('set_order_status', {
@@ -176,6 +178,7 @@ ordersRouter.post(
   '/orders/:id/receipt-uploads',
   authenticate,
   requireNotBlocked,
+  rateLimit(limits.receiptUpload),
   noStore,
   async (req, res) => {
     const orderId = orderIdParam(req);
@@ -223,6 +226,7 @@ ordersRouter.post(
   '/orders/:id/payments',
   authenticate,
   requireNotBlocked,
+  rateLimit(limits.paymentSubmit),
   noStore,
   async (req, res) => {
     const orderId = orderIdParam(req);
@@ -237,6 +241,13 @@ ordersRouter.post(
     const path = receiptPath(order.id, userId, input.upload_id);
     const storage = serviceClient().storage.from(RECEIPTS_BUCKET);
     const discard = async () => {
+      // Never delete a file that a recorded payment points at (security review S1).
+      const { data: used } = await serviceClient()
+        .from('receipts')
+        .select('id')
+        .eq('storage_path', path)
+        .maybeSingle();
+      if (used) return;
       const { error } = await storage.remove([path]);
       if (error) console.warn('receipts: could not delete a refused upload', error.message);
     };
@@ -310,11 +321,17 @@ ordersRouter.get('/payments/:id/receipt-link', authenticate, noStore, async (req
   const service = serviceClient();
   const { data: receipt, error: receiptError } = await service
     .from('receipts')
-    .select('storage_path, mime_type')
+    .select('storage_path, mime_type, file_deleted_at')
     .eq('payment_id', payment.id)
     .maybeSingle();
   if (receiptError) throw receiptError;
   if (!receipt) throw notFoundReceipt;
+  if (receipt.file_deleted_at)
+    throw new HttpError(
+      410,
+      'receipt_deleted',
+      'This receipt file was deleted after the retention period.',
+    );
 
   const { data: signed, error: signError } = await service.storage
     .from(RECEIPTS_BUCKET)

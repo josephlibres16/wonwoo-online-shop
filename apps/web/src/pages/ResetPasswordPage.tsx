@@ -10,22 +10,26 @@ import {
   TextField,
   fieldErrors,
 } from '../features/auth/ui';
-import { readAuthLinkError } from '../lib/supabase';
+import { authErrorMessage } from '../features/auth/AuthProvider';
+import { readAuthLink, setPasswordWithLink } from '../lib/supabase';
 
-// The reset email link signs the person in (Supabase puts the session in the URL), then lands here.
+// The reset email link lands here with a one-time session in the URL. It is used once, in memory, to
+// set the new password; the browser is never signed in by a link. The person then logs in.
 export function ResetPasswordPage() {
-  const { status, recovery, updatePassword, signOut } = useAuth();
+  const { status } = useAuth();
   const navigate = useNavigate();
-  const [linkError] = useState(readAuthLinkError);
+  const link = readAuthLink();
+  const linkError = link.error;
+  const usable = link.type === 'recovery' && !!link.accessToken && !!link.refreshToken;
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   if (status === 'loading') return <Screen>Loading…</Screen>;
 
-  // Only a session that came from the reset email may set a password here. A normal signed-in session
-  // must not (a shared computer, a stolen token): that needs the current password, in account settings.
-  if (status === 'signedOut' || !recovery || linkError) {
+  // Only the session from a reset email may set a password here. A normal signed-in session must not
+  // (a shared computer, a stolen token): that needs the current password, in account settings.
+  if (!usable || linkError) {
     return (
       <AuthCard title="Reset link problem">
         <Notice tone="error">
@@ -54,14 +58,14 @@ export function ResetPasswordPage() {
     setErrors({});
     setFormError(null);
     setBusy(true);
-    const error = await updatePassword(parsed.data.password);
+    const error = await setPasswordWithLink(parsed.data.password);
     if (error) {
       setBusy(false);
-      setFormError(error);
+      setFormError(
+        'code' in error ? authErrorMessage(error) : 'This reset link can no longer be used.',
+      );
       return;
     }
-    // End the recovery session so the new password is used from here on.
-    await signOut();
     navigate('/login?reset=1', { replace: true });
   }
 

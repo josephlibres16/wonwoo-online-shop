@@ -42,6 +42,7 @@ import { createMediaUpload, removeStoredPicture, storeUploadedPicture } from '..
 import { parseRequest } from '../../lib/parseRequest.js';
 import { getAuth, requireRole } from '../../middleware/auth.js';
 import { HttpError } from '../../middleware/errorHandler.js';
+import { limits, rateLimit } from '../../middleware/rateLimit.js';
 import { mediaUrl } from '../catalog/mappers.js';
 import { uuidParam } from './util.js';
 
@@ -96,6 +97,7 @@ const SETTING_DEFAULTS: SettingsFields = {
   announcement: '',
   store_closed: false,
   late_upload_days: 7,
+  receipt_retention_days: 180,
   staff_alert_email: '',
   contact_email: '',
   messenger_url: '',
@@ -323,10 +325,14 @@ adminOwnerRouter.get('/admin/banners', async (req, res) => {
   );
 });
 
-adminOwnerRouter.post('/admin/banners/image-uploads', async (req, res) => {
-  parseRequest(mediaUploadInputSchema, req.body);
-  res.status(201).json(mediaUploadSchema.parse(await createMediaUpload(getAuth(req).userId)));
-});
+adminOwnerRouter.post(
+  '/admin/banners/image-uploads',
+  rateLimit(limits.mediaUpload),
+  async (req, res) => {
+    parseRequest(mediaUploadInputSchema, req.body);
+    res.status(201).json(mediaUploadSchema.parse(await createMediaUpload(getAuth(req).userId)));
+  },
+);
 
 adminOwnerRouter.post('/admin/banners', async (req, res) => {
   const input = parseRequest(createBannerInputSchema, req.body);

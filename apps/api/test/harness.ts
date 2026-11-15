@@ -76,9 +76,16 @@ export class Harness {
     body?: unknown,
     headers: Record<string, string> = {},
   ): Promise<ApiResult> {
+    // Refunds need an Idempotency-Key (one per refund form). Tests that are not about the key get a
+    // fresh one per call, like a new form each time.
+    const refundKey: Record<string, string> =
+      method === 'POST' && path.endsWith('/refunds') && !('Idempotency-Key' in headers)
+        ? { 'Idempotency-Key': `test-${randomUUID()}` }
+        : {};
     const res = await fetch(`${this.base}${path}`, {
       method,
       headers: {
+        ...refundKey,
         ...(who ? { Authorization: `Bearer ${who.token}` } : {}),
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
         ...headers,

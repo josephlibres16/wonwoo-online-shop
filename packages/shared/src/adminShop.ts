@@ -479,6 +479,8 @@ export const settingsFieldsSchema = z.object({
   announcement: z.string().trim().max(200),
   store_closed: z.boolean(),
   late_upload_days: z.number().int().min(0).max(60),
+  /** A receipt file is deleted this many days after its order is delivered, cancelled or refunded. */
+  receipt_retention_days: z.number().int().min(30).max(3650),
   staff_alert_email: z
     .string()
     .trim()

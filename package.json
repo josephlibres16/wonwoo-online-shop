@@ -20,7 +20,8 @@
     "docker:up": "npm run build -w @wonwoo/api && docker compose up --build",
     "test": "npm run test:unit -w @wonwoo/api && npm test -w @wonwoo/shared && npm test -w @wonwoo/web",
     "test:integration": "npm run test:integration -w @wonwoo/api",
-    "test:db": "supabase test db"
+    "test:db": "supabase test db",
+    "check:bundle": "node scripts/check-bundle.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

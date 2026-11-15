@@ -24,6 +24,7 @@ function SettingsForm({ initial, onSaved }: { initial: SettingsFields; onSaved: 
     payment_deadline_hours: String(initial.payment_deadline_hours),
     reminder_hours_before: String(initial.reminder_hours_before),
     late_upload_days: String(initial.late_upload_days),
+    receipt_retention_days: String(initial.receipt_retention_days),
     packaging_fee: centavosToPesoInput(initial.packaging_fee_centavos),
     staff_alert_email: initial.staff_alert_email,
     contact_email: initial.contact_email,
@@ -44,7 +45,8 @@ function SettingsForm({ initial, onSaved }: { initial: SettingsFields; onSaved: 
     const deadline = whole(v.payment_deadline_hours);
     const reminder = whole(v.reminder_hours_before);
     const late = whole(v.late_upload_days);
-    if ([deadline, reminder, late].some(Number.isNaN))
+    const retention = whole(v.receipt_retention_days);
+    if ([deadline, reminder, late, retention].some(Number.isNaN))
       return setLocalError('Hours and days must be whole numbers.');
     setLocalError(null);
     const saved = await run(() =>
@@ -54,6 +56,7 @@ function SettingsForm({ initial, onSaved }: { initial: SettingsFields; onSaved: 
         payment_deadline_hours: deadline,
         reminder_hours_before: reminder,
         late_upload_days: late,
+        receipt_retention_days: retention,
         packaging_fee_centavos: fee,
         staff_alert_email: v.staff_alert_email.trim(),
         contact_email: v.contact_email.trim(),
@@ -117,6 +120,14 @@ function SettingsForm({ initial, onSaved }: { initial: SettingsFields; onSaved: 
             value={v.late_upload_days}
             onChange={set('late_upload_days')}
             hint="A receipt is still accepted this long after an order was cancelled for non-payment."
+          />
+          <TextField
+            id="s-retention"
+            label="Keep receipt files (days)"
+            inputMode="numeric"
+            value={v.receipt_retention_days}
+            onChange={set('receipt_retention_days')}
+            hint="A receipt image is deleted this long after its order is delivered, cancelled or refunded (30 to 3650). The payment record stays."
           />
           <TextField
             id="s-packaging"

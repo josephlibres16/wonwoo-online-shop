@@ -19,6 +19,9 @@ const statusByCode: Record<string, number> = {
   ORDER_CANCELLED: 409,
   ORDER_CLOSED: 409,
   LATE_WINDOW_PASSED: 409,
+  TOO_MANY_PENDING: 409,
+  // The receipt file was deleted after the retention period.
+  RECEIPT_DELETED: 410,
   // Staff review and reinstatement (review_payment, reinstate_order): the state moved on.
   ALREADY_REVIEWED: 409,
   INVALID_TRANSITION: 409,
@@ -31,6 +34,7 @@ const statusByCode: Record<string, number> = {
   ORDER_PART_PAID: 409,
   NO_HARD_DELETE: 409,
   ACCOUNT_HAS_OPEN_ORDERS: 409,
+  EMAIL_NOT_CONFIRMED: 409,
   // Not allowed for this account.
   SELF_REVIEW: 403,
   CONSENT_REQUIRED: 403,

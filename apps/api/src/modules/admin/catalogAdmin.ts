@@ -27,6 +27,7 @@ import { createMediaUpload, removeStoredPicture, storeUploadedPicture } from '..
 import { parseRequest } from '../../lib/parseRequest.js';
 import { getAuth } from '../../middleware/auth.js';
 import { HttpError } from '../../middleware/errorHandler.js';
+import { limits, rateLimit } from '../../middleware/rateLimit.js';
 import { mediaUrl } from '../catalog/mappers.js';
 import { uuidParam } from './util.js';
 
@@ -280,12 +281,16 @@ adminCatalogRouter.patch('/admin/artists/:id', async (req, res) => {
   res.json(await loadArtist(req, artistId));
 });
 
-adminCatalogRouter.post('/admin/artists/:id/image-uploads', async (req, res) => {
-  const artistId = uuidParam(req, artistNotFound);
-  parseRequest(mediaUploadInputSchema, req.body);
-  if (!(await loadArtist(req, artistId))) throw artistNotFound();
-  res.status(201).json(mediaUploadSchema.parse(await createMediaUpload(getAuth(req).userId)));
-});
+adminCatalogRouter.post(
+  '/admin/artists/:id/image-uploads',
+  rateLimit(limits.mediaUpload),
+  async (req, res) => {
+    const artistId = uuidParam(req, artistNotFound);
+    parseRequest(mediaUploadInputSchema, req.body);
+    if (!(await loadArtist(req, artistId))) throw artistNotFound();
+    res.status(201).json(mediaUploadSchema.parse(await createMediaUpload(getAuth(req).userId)));
+  },
+);
 
 // --- categories --------------------------------------------------------------------------------
 

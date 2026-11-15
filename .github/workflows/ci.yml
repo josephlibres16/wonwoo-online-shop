@@ -29,6 +29,8 @@ jobs:
       - run: npm run typecheck
       - run: npm run format:check
       - run: npm run build
+      # No secret in the web bundle, no source maps, CSP present (docs/security-review.md).
+      - run: npm run check:bundle
       - run: npm test
 
   database:

@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { Router, type RequestHandler } from 'express';
+import { z } from 'zod';
 import { getEnv } from '../../config/env.js';
 import { serviceClient } from '../../db/serviceClient.js';
 import { createEmailSender, type EmailSender } from '../../lib/email/sender.js';
@@ -55,6 +56,58 @@ export function jobsRouter(opts: { emailSender?: EmailSender } = {}) {
       next(e);
     }
   };
+
+  // Daily (pg_cron 'cleanup-files'): deletes uploads that never became a payment or a picture, and
+  // receipt files past the retention period (security review U1, P2). The database lists the files;
+  // they are removed through the Storage API so the stored bytes go too, then marked as deleted.
+  const cleanupFiles: RequestHandler = async (_req, res, next) => {
+    try {
+      const db = serviceClient();
+      const { data: allowed, error: limitError } = await db.rpc('check_rate_limit', {
+        p_key: 'jobs:cleanup-files',
+        p_window_seconds: 60,
+        p_max: 6,
+      });
+      if (limitError) throw new Error(limitError.message);
+      if (allowed !== true) throw new HttpError(429, 'rate_limited', 'Too many calls');
+
+      const { data, error } = await db.rpc('files_to_delete', { p_limit: 200 });
+      if (error) throw new Error(`files_to_delete failed: ${error.message}`);
+      const files = z
+        .array(
+          z.object({ bucket: z.string(), path: z.string(), receipt_id: z.string().nullable() }),
+        )
+        .parse(data ?? []);
+
+      const summary = { orphanUploads: 0, expiredReceipts: 0, failed: 0 };
+      for (const bucket of ['receipts', 'media']) {
+        const batch = files.filter((f) => f.bucket === bucket);
+        if (batch.length === 0) continue;
+        const { error: removeError } = await db.storage
+          .from(bucket)
+          .remove(batch.map((f) => f.path));
+        if (removeError) {
+          console.warn(`cleanup-files: could not delete from ${bucket}`, removeError.message);
+          summary.failed += batch.length;
+          continue;
+        }
+        const expired = batch.flatMap((f) => (f.receipt_id ? [f.receipt_id] : []));
+        if (expired.length > 0) {
+          const { error: markError } = await db.rpc('mark_receipt_files_deleted', {
+            p_receipt_ids: expired,
+          });
+          if (markError) throw new Error(`mark_receipt_files_deleted failed: ${markError.message}`);
+        }
+        summary.expiredReceipts += expired.length;
+        summary.orphanUploads += batch.length - expired.length;
+      }
+      res.json(summary);
+    } catch (e) {
+      next(e);
+    }
+  };
+  router.post('/jobs/cleanup-files', requireCronSecret, cleanupFiles);
+  router.get('/jobs/cleanup-files', requireCronSecret, cleanupFiles);
 
   // GET as well as POST, so Vercel Cron (which only issues GET) could call it too.
   router.post('/jobs/send-emails', requireCronSecret, sendEmails);

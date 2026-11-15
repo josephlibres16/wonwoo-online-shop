@@ -7,14 +7,11 @@ export interface AuthContextValue {
   status: 'loading' | 'signedOut' | 'signedIn' | 'error';
   session: Session | null;
   profile: Profile | null;
-  /** True only for a session that came from a password-reset email link. */
-  recovery: boolean;
   /** Each action returns an error message to show, or null on success. */
   signIn: (input: SignInInput) => Promise<string | null>;
   signUp: (input: SignUpInput) => Promise<{ error: string | null; needsVerification: boolean }>;
   signOut: () => Promise<void>;
   requestPasswordReset: (input: ResetRequestInput) => Promise<string | null>;
-  updatePassword: (password: string) => Promise<string | null>;
   reloadProfile: () => void;
 }
 

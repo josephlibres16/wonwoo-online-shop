@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { ReceiptLink } from '@wonwoo/shared';
 import { Button } from '../../components/ui';
 import { getAdminReceiptLink } from '../../lib/admin';
+import { ApiError } from '../../lib/api';
 import { storageUrl } from '../../lib/orders';
 import { useAsync } from '../../lib/useAsync';
 
@@ -42,6 +43,15 @@ export function ReceiptViewer({ paymentId }: { paymentId: string }) {
 
   const retry = () => setAttempt((a) => a + 1);
 
+  // The file was deleted after the retention period (owner setting); the payment record stays.
+  if (error instanceof ApiError && error.code === 'receipt_deleted')
+    return (
+      <div className="grid min-h-24 place-items-center rounded-xl bg-page p-4 text-center">
+        <p className="text-sm text-muted">
+          The receipt file was deleted after the retention period. The payment details are kept.
+        </p>
+      </div>
+    );
   if (error || broken)
     return (
       <div className="grid min-h-48 place-items-center rounded-xl bg-page p-4 text-center">

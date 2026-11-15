@@ -26,6 +26,7 @@ import { createMediaUpload, removeStoredPicture, storeUploadedPicture } from '..
 import { parseRequest } from '../../lib/parseRequest.js';
 import { getAuth } from '../../middleware/auth.js';
 import { HttpError } from '../../middleware/errorHandler.js';
+import { limits, rateLimit } from '../../middleware/rateLimit.js';
 import { mediaUrl, toOne } from '../catalog/mappers.js';
 import { conflictIf23505, likeFilter, uuidParam } from './util.js';
 
@@ -476,12 +477,16 @@ adminProductsRouter.put('/admin/products/:id/pob', async (req, res) => {
 
 // --- pictures ----------------------------------------------------------------------------------
 
-adminProductsRouter.post('/admin/products/:id/image-uploads', async (req, res) => {
-  const productId = uuidParam(req, productNotFound);
-  parseRequest(mediaUploadInputSchema, req.body);
-  await productOr404(req, productId);
-  res.status(201).json(mediaUploadSchema.parse(await createMediaUpload(getAuth(req).userId)));
-});
+adminProductsRouter.post(
+  '/admin/products/:id/image-uploads',
+  rateLimit(limits.mediaUpload),
+  async (req, res) => {
+    const productId = uuidParam(req, productNotFound);
+    parseRequest(mediaUploadInputSchema, req.body);
+    await productOr404(req, productId);
+    res.status(201).json(mediaUploadSchema.parse(await createMediaUpload(getAuth(req).userId)));
+  },
+);
 
 adminProductsRouter.post('/admin/products/:id/images', async (req, res) => {
   const productId = uuidParam(req, productNotFound);

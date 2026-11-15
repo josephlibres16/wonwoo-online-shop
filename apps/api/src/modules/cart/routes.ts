@@ -12,6 +12,7 @@ import { throwIfDbError } from '../../lib/dbErrors.js';
 import { parseRequest } from '../../lib/parseRequest.js';
 import { authenticate, getAuth } from '../../middleware/auth.js';
 import { HttpError } from '../../middleware/errorHandler.js';
+import { limits, rateLimit } from '../../middleware/rateLimit.js';
 import { buildCartView, loadAccountLines } from './view.js';
 
 // Cart (architecture §9). Reads run as the caller; every write is a cart_* database function called
@@ -37,7 +38,9 @@ function variantParam(req: Request): string {
 }
 
 /** A guest's cart (kept in the browser): same view, nothing is written. */
-cartRouter.post('/cart/guest', async (req, res) => {
+const writeLimit = rateLimit(limits.cartWrite);
+
+cartRouter.post('/cart/guest', rateLimit(limits.guestCart), async (req, res) => {
   const { items } = parseRequest(guestCartSchema, req.body);
   res.json(await buildCartView(userClient(req), items, null));
 });
@@ -47,7 +50,7 @@ cartRouter.get('/cart', authenticate, async (req, res) => {
 });
 
 /** Add to cart: adds to the quantity already there (capped at 99). */
-cartRouter.post('/cart/items', authenticate, async (req, res) => {
+cartRouter.post('/cart/items', authenticate, writeLimit, async (req, res) => {
   const { variantId, qty } = parseRequest(addCartItemSchema, req.body);
   const { error } = await serviceClient().rpc('cart_set_item', {
     p_user_id: getAuth(req).userId,
@@ -59,7 +62,7 @@ cartRouter.post('/cart/items', authenticate, async (req, res) => {
   res.json(await accountCart(req));
 });
 
-cartRouter.put('/cart/items/:variantId', authenticate, async (req, res) => {
+cartRouter.put('/cart/items/:variantId', authenticate, writeLimit, async (req, res) => {
   const variantId = variantParam(req);
   const { qty } = parseRequest(setCartQtySchema, req.body);
   const { error } = await serviceClient().rpc('cart_set_item', {
@@ -72,7 +75,7 @@ cartRouter.put('/cart/items/:variantId', authenticate, async (req, res) => {
   res.json(await accountCart(req));
 });
 
-cartRouter.delete('/cart/items/:variantId', authenticate, async (req, res) => {
+cartRouter.delete('/cart/items/:variantId', authenticate, writeLimit, async (req, res) => {
   const variantId = variantParam(req);
   const { error } = await serviceClient().rpc('cart_remove_item', {
     p_user_id: getAuth(req).userId,
@@ -83,7 +86,7 @@ cartRouter.delete('/cart/items/:variantId', authenticate, async (req, res) => {
 });
 
 /** Guest cart → account cart at login. Per line the larger quantity wins; unavailable lines are skipped. */
-cartRouter.post('/cart/merge', authenticate, async (req, res) => {
+cartRouter.post('/cart/merge', authenticate, writeLimit, async (req, res) => {
   const { items } = parseRequest(guestCartSchema, req.body);
   const { data, error } = await serviceClient().rpc('cart_merge', {
     p_user_id: getAuth(req).userId,

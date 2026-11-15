@@ -20,6 +20,8 @@ import { parseRequest } from '../../lib/parseRequest.js';
 import { resolveAddress, type ResolvedAddress } from '../../lib/psgc/index.js';
 import { authenticate, getAuth, requireNotBlocked } from '../../middleware/auth.js';
 import { HttpError } from '../../middleware/errorHandler.js';
+import { limits, rateLimit } from '../../middleware/rateLimit.js';
+import { publicCache } from '../../middleware/securityHeaders.js';
 import { ADDRESS_COLUMNS } from '../addresses/routes.js';
 import { buildCartView, loadAccountLines } from '../cart/view.js';
 import { ORDER_SELECT, orderRowSchema, toPlacedOrder } from '../orders/view.js';
@@ -34,14 +36,13 @@ const noStore: RequestHandler = (_req, res, next) => {
 };
 
 // Couriers are public (RLS: active ones); cached briefly like the catalog.
-checkoutRouter.get('/couriers', async (req, res) => {
+checkoutRouter.get('/couriers', publicCache, async (req, res) => {
   const { data, error } = await userClient(req)
     .from('couriers')
     .select('id, name, fee_centavos')
     .eq('is_active', true)
     .order('sort');
   if (error) throw error;
-  res.setHeader('Cache-Control', 'public, s-maxage=60, stale-while-revalidate=300');
   res.json(
     couriersResponseSchema.parse({
       couriers: (data ?? []).map((c) => ({ id: c.id, name: c.name, feeCentavos: c.fee_centavos })),
@@ -100,7 +101,10 @@ async function loadCourier(req: Request, id: string): Promise<Courier | null> {
 }
 
 /** The split orders with fees, as place_order will create them (display only). */
-checkoutRouter.post('/checkout/preview', authenticate, noStore, async (req, res) => {
+const previewLimit = rateLimit(limits.checkoutPreview);
+const checkoutLimit = rateLimit(limits.checkout);
+
+checkoutRouter.post('/checkout/preview', authenticate, previewLimit, noStore, async (req, res) => {
   const { courier_id } = parseRequest(checkoutPreviewInputSchema, req.body);
   const { userId } = getAuth(req);
   const db = userClient(req);
@@ -210,56 +214,63 @@ async function placeOrder(params: Record<string, unknown>) {
 
 const placeOrderResultSchema = z.object({ checkout_id: z.string(), replayed: z.boolean() });
 
-checkoutRouter.post('/checkout', authenticate, requireNotBlocked, noStore, async (req, res) => {
-  const key = idempotencyKeySchema.safeParse(req.get(IDEMPOTENCY_KEY_HEADER));
-  if (!key.success) {
-    throw new HttpError(
-      400,
-      'idempotency_key_required',
-      `Send an ${IDEMPOTENCY_KEY_HEADER} header (8 to 200 letters, digits, - _ . :)`,
+checkoutRouter.post(
+  '/checkout',
+  authenticate,
+  requireNotBlocked,
+  checkoutLimit,
+  noStore,
+  async (req, res) => {
+    const key = idempotencyKeySchema.safeParse(req.get(IDEMPOTENCY_KEY_HEADER));
+    if (!key.success) {
+      throw new HttpError(
+        400,
+        'idempotency_key_required',
+        `Send an ${IDEMPOTENCY_KEY_HEADER} header (8 to 200 letters, digits, - _ . :)`,
+      );
+    }
+    const input = parseRequest(placeOrderInputSchema, req.body);
+    const auth = getAuth(req);
+
+    const address = input.address_id
+      ? await savedAddress(req, input.address_id)
+      : resolveAddress(input.address!);
+
+    // Data Privacy Act consent is required to order (the checkouts trigger refuses without it). An
+    // account that never gave it can tick the box at checkout; it is recorded once, before the order.
+    if (!auth.profile.consent_at && input.consent) {
+      const { error } = await serviceClient()
+        .from('profiles')
+        .update({ consent_at: new Date().toISOString(), updated_by: auth.userId })
+        .eq('id', auth.userId)
+        .is('consent_at', null);
+      if (error) throw error;
+    }
+
+    const placed = placeOrderResultSchema.parse(
+      await placeOrder({
+        p_user_id: auth.userId,
+        p_idempotency_key: key.data,
+        p_address: address,
+        p_courier_id: input.courier_id,
+        p_note: input.note ?? null,
+      }),
     );
-  }
-  const input = parseRequest(placeOrderInputSchema, req.body);
-  const auth = getAuth(req);
 
-  const address = input.address_id
-    ? await savedAddress(req, input.address_id)
-    : resolveAddress(input.address!);
+    // Save the new address only once the order went through (and not again on a replay). A failure
+    // here (e.g. the 20-address limit) must not hide the placed order.
+    if (input.address && input.save_address && !placed.replayed) {
+      const { error } = await serviceClient().rpc('save_address', {
+        p_user_id: auth.userId,
+        p_address_id: null,
+        p_address: address,
+        p_make_default: false,
+      });
+      if (error) console.warn('checkout: could not save the address', error.message);
+    }
 
-  // Data Privacy Act consent is required to order (the checkouts trigger refuses without it). An
-  // account that never gave it can tick the box at checkout; it is recorded once, before the order.
-  if (!auth.profile.consent_at && input.consent) {
-    const { error } = await serviceClient()
-      .from('profiles')
-      .update({ consent_at: new Date().toISOString(), updated_by: auth.userId })
-      .eq('id', auth.userId)
-      .is('consent_at', null);
-    if (error) throw error;
-  }
-
-  const placed = placeOrderResultSchema.parse(
-    await placeOrder({
-      p_user_id: auth.userId,
-      p_idempotency_key: key.data,
-      p_address: address,
-      p_courier_id: input.courier_id,
-      p_note: input.note ?? null,
-    }),
-  );
-
-  // Save the new address only once the order went through (and not again on a replay). A failure
-  // here (e.g. the 20-address limit) must not hide the placed order.
-  if (input.address && input.save_address && !placed.replayed) {
-    const { error } = await serviceClient().rpc('save_address', {
-      p_user_id: auth.userId,
-      p_address_id: null,
-      p_address: address,
-      p_make_default: false,
-    });
-    if (error) console.warn('checkout: could not save the address', error.message);
-  }
-
-  const result = await loadCheckout(req, placed.checkout_id, placed.replayed);
-  if (!result) throw new Error('placed checkout is not readable by its owner');
-  res.status(placed.replayed ? 200 : 201).json(result);
-});
+    const result = await loadCheckout(req, placed.checkout_id, placed.replayed);
+    if (!result) throw new Error('placed checkout is not readable by its owner');
+    res.status(placed.replayed ? 200 : 201).json(result);
+  },
+);

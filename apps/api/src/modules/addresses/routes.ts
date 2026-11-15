@@ -8,6 +8,7 @@ import { parseRequest } from '../../lib/parseRequest.js';
 import { resolveAddress } from '../../lib/psgc/index.js';
 import { authenticate, getAuth } from '../../middleware/auth.js';
 import { HttpError } from '../../middleware/errorHandler.js';
+import { limits, rateLimit } from '../../middleware/rateLimit.js';
 
 // Saved addresses (spec §16; the account page that manages them is phase 10, checkout uses them now).
 // Reads run as the caller (RLS: own rows). Writes go through save_address / set_default_address /
@@ -28,6 +29,8 @@ function idParam(req: Request): string {
   if (!parsed.success) throw new HttpError(404, 'not_found', 'Address not found');
   return parsed.data;
 }
+
+const writeLimit = rateLimit(limits.addressWrite);
 
 addressesRouter.get('/me/addresses', async (req, res) => {
   const { data, error } = await userClient(req)
@@ -52,15 +55,15 @@ async function save(req: Request, id: string | null) {
   return addressResponseSchema.parse({ address: data });
 }
 
-addressesRouter.post('/me/addresses', async (req, res) => {
+addressesRouter.post('/me/addresses', writeLimit, async (req, res) => {
   res.status(201).json(await save(req, null));
 });
 
-addressesRouter.patch('/me/addresses/:id', async (req, res) => {
+addressesRouter.patch('/me/addresses/:id', writeLimit, async (req, res) => {
   res.json(await save(req, idParam(req)));
 });
 
-addressesRouter.post('/me/addresses/:id/default', async (req, res) => {
+addressesRouter.post('/me/addresses/:id/default', writeLimit, async (req, res) => {
   const { error } = await serviceClient().rpc('set_default_address', {
     p_user_id: getAuth(req).userId,
     p_address_id: idParam(req),
@@ -69,7 +72,7 @@ addressesRouter.post('/me/addresses/:id/default', async (req, res) => {
   res.status(204).end();
 });
 
-addressesRouter.delete('/me/addresses/:id', async (req, res) => {
+addressesRouter.delete('/me/addresses/:id', writeLimit, async (req, res) => {
   const { error } = await serviceClient().rpc('delete_address', {
     p_user_id: getAuth(req).userId,
     p_address_id: idParam(req),

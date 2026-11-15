@@ -7,8 +7,8 @@ import {
   type SignInInput,
   type SignUpInput,
 } from '@wonwoo/shared';
-import { ApiError, apiFetch } from '../../lib/api';
-import { readRecoveryFlag, setRecoveryFlag, setRememberMe, supabase } from '../../lib/supabase';
+import { ApiError, apiFetch, apiSend } from '../../lib/api';
+import { setRememberMe, supabase } from '../../lib/supabase';
 import { AuthContext, type AuthContextValue } from './context';
 
 /** Turns a Supabase Auth error into something a shopper can act on. */
@@ -42,19 +42,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Keyed by user id, so a stale profile is never shown for a different user (no reset-in-effect needed).
   const [profileState, setProfileState] = useState<ProfileState | null>(null);
   const [reloadCount, setReloadCount] = useState(0);
-  const [recovery, setRecovery] = useState(readRecoveryFlag);
 
   useEffect(() => {
-    // INITIAL_SESSION fires on subscribe, after any session in the URL (email links) was read.
+    // INITIAL_SESSION fires on subscribe. A session in the URL (email links) is never adopted.
     // Keep this callback synchronous: calling supabase methods inside it can deadlock the client.
-    const { data } = supabase.auth.onAuthStateChange((event, next) => {
-      if (event === 'PASSWORD_RECOVERY') {
-        setRecoveryFlag(true);
-        setRecovery(true);
-      } else if (event === 'SIGNED_OUT') {
-        setRecoveryFlag(false);
-        setRecovery(false);
-      }
+    const { data } = supabase.auth.onAuthStateChange((_event, next) => {
       setSession(next);
       setSessionLoaded(true);
     });
@@ -115,6 +107,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signUp = useCallback(async (input: SignUpInput) => {
+    // Supabase Auth keeps the first password when an address signs up twice before it is confirmed.
+    // The API first drops a pending, never-confirmed account for this email, so nobody who signed up
+    // with someone else's address can keep their own password on it (security review A2).
+    try {
+      await apiSend('POST', '/signups/prepare', { email: input.email });
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.status !== 429)
+        return { error: 'Something went wrong. Please try again.', needsVerification: false };
+      return {
+        error: 'Too many attempts. Please wait a few minutes and try again.',
+        needsVerification: false,
+      };
+    }
     const { data, error } = await supabase.auth.signUp({
       email: input.email,
       password: input.password,
@@ -140,14 +145,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return error ? authErrorMessage(error) : null;
   }, []);
 
-  const updatePassword = useCallback(async (password: string) => {
-    const { error } = await supabase.auth.updateUser({ password });
-    if (error) return authErrorMessage(error);
-    setRecoveryFlag(false);
-    setRecovery(false);
-    return null;
-  }, []);
-
   const reloadProfile = useCallback(() => {
     setProfileState(null);
     setReloadCount((n) => n + 1);
@@ -158,26 +155,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       status,
       session,
       profile,
-      recovery,
       signIn,
       signUp,
       signOut,
       requestPasswordReset,
-      updatePassword,
       reloadProfile,
     }),
-    [
-      status,
-      session,
-      profile,
-      recovery,
-      signIn,
-      signUp,
-      signOut,
-      requestPasswordReset,
-      updatePassword,
-      reloadProfile,
-    ],
+    [status, session, profile, signIn, signUp, signOut, requestPasswordReset, reloadProfile],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

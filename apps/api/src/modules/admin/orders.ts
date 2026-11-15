@@ -2,6 +2,8 @@ import { Router, type Request } from 'express';
 import { z } from 'zod';
 import {
   ADMIN_ORDERS_PAGE_SIZE,
+  IDEMPOTENCY_KEY_HEADER,
+  idempotencyKeySchema,
   addOrderNoteInputSchema,
   adminOrderDetailSchema,
   adminOrderListQuerySchema,
@@ -301,6 +303,15 @@ adminOrdersRouter.post('/admin/orders/:id/cancel', async (req, res) => {
 adminOrdersRouter.post('/admin/orders/:id/refunds', async (req, res) => {
   const orderId = uuidParam(req, orderNotFound);
   const input = parseRequest(recordRefundInputSchema, req.body);
+  // One key per refund form: a double click or a retry returns the refund already recorded
+  // instead of recording it twice (security review M1).
+  const key = idempotencyKeySchema.safeParse(req.get(IDEMPOTENCY_KEY_HEADER));
+  if (!key.success)
+    throw new HttpError(
+      400,
+      'idempotency_key_required',
+      `Send an ${IDEMPOTENCY_KEY_HEADER} header (8 to 200 letters, digits, - _ . :)`,
+    );
   const { error } = await serviceClient().rpc('record_refund', {
     p_staff_id: getAuth(req).userId,
     p_order_id: orderId,
@@ -308,6 +319,7 @@ adminOrdersRouter.post('/admin/orders/:id/refunds', async (req, res) => {
     p_method: input.method,
     p_reference_number: input.reference_number,
     p_reason: input.reason,
+    p_idempotency_key: key.data,
   });
   throwIfDbError(error);
   res.json(await detailOr404(req, orderId));

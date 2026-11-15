@@ -203,6 +203,9 @@ function RefundAction({ detail, onChange }: { detail: AdminOrderDetail; onChange
   const [reference, setReference] = useState('');
   const [reason, setReason] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
+  // One key per refund: a double click or a retry after a network error records it once. A new key
+  // only after the refund went through.
+  const [refundKey, setRefundKey] = useState(() => crypto.randomUUID());
   if (!detail.canRefund) return null;
 
   const submit = async (e: FormEvent) => {
@@ -211,14 +214,19 @@ function RefundAction({ detail, onChange }: { detail: AdminOrderDetail; onChange
     if (!centavos) return setLocalError('Enter the amount you refunded, e.g. 450 or 450.50');
     setLocalError(null);
     const updated = await run(() =>
-      refundOrder(order.id, {
-        amount_centavos: centavos,
-        method: method.trim(),
-        reference_number: reference.trim() || undefined,
-        reason: reason.trim(),
-      }),
+      refundOrder(
+        order.id,
+        {
+          amount_centavos: centavos,
+          method: method.trim(),
+          reference_number: reference.trim() || undefined,
+          reason: reason.trim(),
+        },
+        refundKey,
+      ),
     );
     if (updated) {
+      setRefundKey(crypto.randomUUID());
       setOpen(false);
       setAmount('');
       setReason('');

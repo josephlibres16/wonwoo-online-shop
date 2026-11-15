@@ -50,7 +50,9 @@ export const authenticate: RequestHandler = async (req, _res, next) => {
   if (error && isAuthRetryableFetchError(error)) throw authUnavailable();
   const claims = data?.claims;
   // The anon key is also a valid JWT: it has no `sub` and role "anon", so it must not pass.
-  if (error || !claims?.sub || claims.role !== 'authenticated') throw unauthenticated();
+  // Anonymous sign-ins are switched off in Auth; if they were ever enabled, they must not pass either.
+  if (error || !claims?.sub || claims.role !== 'authenticated' || claims.is_anonymous === true)
+    throw unauthenticated();
 
   const { data: row, error: profileError } = await client
     .from('profiles')

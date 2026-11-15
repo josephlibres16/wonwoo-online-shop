@@ -1,36 +1,26 @@
-import { createClient } from '@supabase/supabase-js';
+import { createClient, type AuthError } from '@supabase/supabase-js';
+import { parseAuthLink, type AuthLink } from './authLink';
 
 // Auth only. All data reads and writes go through the API.
 
 const REMEMBER_KEY = 'ww.remember';
-const RECOVERY_KEY = 'ww.recovery';
 const memory = new Map<string, string>();
 
 /**
- * A password-reset email link opens the site with `#...&type=recovery`. Only a session that came from
- * such a link may set a new password without the old one, so the page that does it checks this flag.
- * It is captured here, at module load, before supabase-js reads and clears the URL hash.
+ * What an email link (verification, password reset, email change) put in the URL. It is read once,
+ * here, and the hash is wiped straight away so the tokens do not stay in the address bar or history.
+ *
+ * The site never signs the browser in from a link (security review A1): a crafted link carrying an
+ * attacker's session would otherwise sign a visitor into the attacker's account, which would then
+ * collect the visitor's address and receipts. After verifying, the person logs in with their password;
+ * a reset link is used once, in memory, to set the new password (see setPasswordWithLink).
  */
-export function setRecoveryFlag(on: boolean): void {
-  try {
-    if (on) sessionStorage.setItem(RECOVERY_KEY, '1');
-    else sessionStorage.removeItem(RECOVERY_KEY);
-  } catch {
-    // Storage blocked: the PASSWORD_RECOVERY event still sets it in memory (see AuthProvider).
-  }
+const authLink: AuthLink = parseAuthLink(window.location.hash);
+if (authLink.present) {
+  window.history.replaceState(null, '', window.location.pathname + window.location.search);
 }
 
-export function readRecoveryFlag(): boolean {
-  try {
-    return sessionStorage.getItem(RECOVERY_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
-if (new URLSearchParams(window.location.hash.replace(/^#/, '')).get('type') === 'recovery') {
-  setRecoveryFlag(true);
-}
+export const readAuthLink = (): AuthLink => authLink;
 
 /** True unless the person unticked "Remember me" at their last sign-in. */
 function rememberMe(): boolean {
@@ -98,18 +88,44 @@ export const supabase = createClient(
       storage: sessionStorageAdapter,
       persistSession: true,
       autoRefreshToken: true,
-      // Email verification and password-reset links arrive with the session in the URL.
-      detectSessionInUrl: true,
+      // Never adopt a session from the URL (see authLink above).
+      detectSessionInUrl: false,
     },
   },
 );
 
-/** An error Supabase put in the link (expired or already-used email link), e.g. `#error_code=otp_expired`. */
+/** An error Supabase put in the link (expired or already-used email link). */
 export function readAuthLinkError(): string | null {
-  const params = new URLSearchParams(window.location.hash.replace(/^#/, ''));
-  const code = params.get('error_code');
-  if (!code && !params.get('error')) return null;
-  if (code === 'otp_expired')
-    return 'This link has expired or was already used. Request a new one.';
-  return params.get('error_description')?.replace(/\+/g, ' ') ?? 'This link is not valid.';
+  return authLink.error;
+}
+
+/**
+ * Sets a new password with the session a password-reset link carried. The session lives only in a
+ * throwaway client that keeps nothing, so the browser is never signed in by the link. Returns the
+ * Auth error, or null when the password was changed.
+ */
+export async function setPasswordWithLink(password: string): Promise<AuthError | Error | null> {
+  if (authLink.type !== 'recovery' || !authLink.accessToken || !authLink.refreshToken)
+    return new Error('no recovery link');
+  const once = createClient(
+    import.meta.env.VITE_SUPABASE_URL ?? 'http://127.0.0.1:54321',
+    import.meta.env.VITE_SUPABASE_ANON_KEY ?? 'anon-key-not-set',
+    {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+        detectSessionInUrl: false,
+        storageKey: 'ww.recovery-once',
+      },
+    },
+  );
+  const { error: sessionError } = await once.auth.setSession({
+    access_token: authLink.accessToken,
+    refresh_token: authLink.refreshToken,
+  });
+  if (sessionError) return sessionError;
+  const { error } = await once.auth.updateUser({ password });
+  // End the link's session whatever happened; the new password is used from here on.
+  await once.auth.signOut({ scope: 'local' }).catch(() => undefined);
+  return error;
 }

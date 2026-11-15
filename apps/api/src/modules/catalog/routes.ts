@@ -1,4 +1,4 @@
-import { Router, type Request, type RequestHandler } from 'express';
+import { Router, type Request } from 'express';
 import { z } from 'zod';
 import {
   CATALOG_PAGE_SIZE,
@@ -15,23 +15,16 @@ import {
 import { userClient } from '../../db/userClient.js';
 import { HttpError } from '../../middleware/errorHandler.js';
 import { parseRequest } from '../../lib/parseRequest.js';
+import { limits, rateLimit } from '../../middleware/rateLimit.js';
+import { publicCache } from '../../middleware/securityHeaders.js';
 import { CARD_COLUMNS, mediaUrl, toCard, toDetail, toTsQuery } from './mappers.js';
 
 export const catalogRouter = Router();
 
 // Catalog data is the same for everyone (we always filter to published products, even for staff),
 // so anonymous requests can be cached at the CDN (architecture §9). Requests with a login are not.
-const publicCache: RequestHandler = (req, res, next) => {
-  res.setHeader('Vary', 'Authorization');
-  res.setHeader(
-    'Cache-Control',
-    req.headers.authorization
-      ? 'private, no-store'
-      : 'public, s-maxage=30, stale-while-revalidate=300',
-  );
-  next();
-};
-catalogRouter.use(publicCache);
+// Only these paths: every other route keeps the app-wide `private, no-store`.
+catalogRouter.use(['/categories', '/artists', '/home', '/products', '/search'], publicCache);
 
 /** "Published and its publish time has passed": the same rule as the RLS policy, applied again so
  * a staff member browsing the shop sees what customers see. */
@@ -125,7 +118,7 @@ const sortColumns: Record<
   price_desc: { column: 'min_price_centavos', ascending: false },
 };
 
-catalogRouter.get('/products', async (req, res) => {
+catalogRouter.get('/products', rateLimit(limits.catalog), async (req, res) => {
   const query = parseRequest(catalogQuerySchema, req.query);
   const { column, ascending, nullsFirst } = sortColumns[query.sort ?? 'newest'];
 
@@ -179,7 +172,7 @@ catalogRouter.get('/products', async (req, res) => {
   );
 });
 
-catalogRouter.get('/search/suggest', async (req, res) => {
+catalogRouter.get('/search/suggest', rateLimit(limits.suggest), async (req, res) => {
   const { q } = parseRequest(suggestQuerySchema, req.query);
   const tsquery = toTsQuery(q);
   if (!tsquery) {

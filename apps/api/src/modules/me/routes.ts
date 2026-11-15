@@ -7,6 +7,7 @@ import { throwIfDbError } from '../../lib/dbErrors.js';
 import { parseRequest } from '../../lib/parseRequest.js';
 import { authenticate, getAuth } from '../../middleware/auth.js';
 import { HttpError } from '../../middleware/errorHandler.js';
+import { limits, rateLimit } from '../../middleware/rateLimit.js';
 
 export const meRouter = Router();
 
@@ -17,7 +18,7 @@ meRouter.get('/me', authenticate, (req, res) => {
 // Name and mobile only. The schema is strict, so role / is_blocked / email in the body are rejected
 // with a 400. This is the one write in phase 3; it is not a stock or money change, so it is a plain
 // update (the audit trigger on profiles records it, crediting updated_by).
-meRouter.patch('/me', authenticate, async (req, res) => {
+meRouter.patch('/me', authenticate, rateLimit(limits.profileUpdate), async (req, res) => {
   const { userId } = getAuth(req);
   const changes = parseRequest(updateProfileSchema, req.body);
 
@@ -37,7 +38,8 @@ meRouter.patch('/me', authenticate, async (req, res) => {
 // profile and addresses and keeps orders and payments without personal details; only then is the
 // login removed. If removing the login fails, the profile is already marked deleted, so the account
 // is locked out (authenticate refuses it) and the login can be removed by hand.
-meRouter.post('/me/delete', authenticate, async (req, res) => {
+// Limited per account: without it, a stolen session could guess the password here at full speed.
+meRouter.post('/me/delete', authenticate, rateLimit(limits.accountDelete), async (req, res) => {
   const { userId, profile } = getAuth(req);
   const { password } = parseRequest(deleteAccountInputSchema, req.body);
   if (!profile.email) throw new HttpError(403, 'forbidden', 'This account cannot be deleted');

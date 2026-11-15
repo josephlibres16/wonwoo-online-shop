@@ -1,4 +1,5 @@
 import {
+  IDEMPOTENCY_KEY_HEADER,
   adminArtistSchema,
   adminArtistsSchema,
   adminBankAccountSchema,
@@ -78,8 +79,15 @@ export async function getAdminOrder(id: string) {
   return adminOrderDetailSchema.parse(await apiFetch(`/admin/orders/${enc(id)}`));
 }
 
-const orderAction = async (id: string, action: string, body: unknown) =>
-  adminOrderDetailSchema.parse(await apiSend('POST', `/admin/orders/${enc(id)}/${action}`, body));
+const orderAction = async (
+  id: string,
+  action: string,
+  body: unknown,
+  headers?: Record<string, string>,
+) =>
+  adminOrderDetailSchema.parse(
+    await apiSend('POST', `/admin/orders/${enc(id)}/${action}`, body, headers),
+  );
 
 export const setOrderStatus = (
   id: string,
@@ -90,7 +98,9 @@ export const cancelAdminOrder = (id: string, reason?: string) =>
 export const refundOrder = (
   id: string,
   body: { amount_centavos: number; method: string; reference_number?: string; reason: string },
-) => orderAction(id, 'refunds', body);
+  /** One key per refund form: sending the same form twice records one refund. */
+  idempotencyKey: string,
+) => orderAction(id, 'refunds', body, { [IDEMPOTENCY_KEY_HEADER]: idempotencyKey });
 export const addOrderNote = (id: string, body: string) => orderAction(id, 'notes', { body });
 
 // Products -------------------------------------------------------------------------------------------

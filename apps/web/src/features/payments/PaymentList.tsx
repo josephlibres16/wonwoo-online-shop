@@ -34,9 +34,11 @@ function ViewReceipt({ paymentId }: { paymentId: string }) {
     } catch (err) {
       tab?.close();
       setError(
-        err instanceof ApiError && err.status === 404
-          ? 'Receipt not found.'
-          : 'The receipt could not open. Try again.',
+        err instanceof ApiError && err.status === 410
+          ? 'This receipt file was deleted after the retention period.'
+          : err instanceof ApiError && err.status === 404
+            ? 'Receipt not found.'
+            : 'The receipt could not open. Try again.',
       );
     } finally {
       setBusy(false);
