@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { formatPeso, type AdminOrderDetail } from '@wonwoo/shared';
 import { useAdminContext } from '../../components/admin/context';
 import {
+  centavosToPesoInput,
   ErrorLine,
   LoadState,
   PageHeader,
@@ -253,7 +254,7 @@ function RefundAction({ detail, onChange }: { detail: AdminOrderDetail; onChange
             inputMode="decimal"
             value={amount}
             onChange={(e) => setAmount(e.target.value)}
-            placeholder={String(refundable / 100)}
+            placeholder={centavosToPesoInput(refundable)}
             error={localError ?? undefined}
           />
           <TextField
