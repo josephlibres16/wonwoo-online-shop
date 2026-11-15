@@ -178,6 +178,7 @@ The `security-auditor` subagent (Claude Opus 5.5) audited the committed code aft
 - [ ] `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` (server only, never `VITE_`).
 - [ ] `CRON_SECRET`: 32 or more random characters (`openssl rand -base64 48`). The API will not start in production without it or with a shorter one.
 - [ ] `EMAIL_PROVIDER` = `resend` or `brevo` with its key. Not `log`: it prints bank details and names into the logs. The API will not start in production with `log`, `mailpit` or a missing key.
+- [ ] `EMAIL_MAX_PER_SECOND`: at or under the provider's API limit (Resend: Settings → Usage). Default 4; a refused send uses up one of the email's 5 attempts.
 - [ ] `EMAIL_FROM`, `PUBLIC_SITE_URL` = `https://<domain>`, `NODE_ENV=production` (the image sets it). The API will not start in production without `EMAIL_FROM` or with a `PUBLIC_SITE_URL` that is not `https://`. Preview deployments run the same image, so set these for Preview too (a test sender and the preview address).
 - [ ] `TRUST_PROXY`: measure the number of proxy hops in front of the container runtime (log `req.ips` once), set it to that, then confirm two different networks never share a 429 and a forged `X-Forwarded-For` does not change the key (X5).
 

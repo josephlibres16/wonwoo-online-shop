@@ -20,6 +20,11 @@ export const envSchema = z
     RESEND_API_KEY: optional,
     BREVO_API_KEY: optional,
     MAILPIT_URL: optional,
+    /**
+     * Emails started per second by the send job: the provider's API limit (Resend's default is 2 to
+     * 10 a second depending on the account; check its usage page). Each job call sends for about 12 s.
+     */
+    EMAIL_MAX_PER_SECOND: z.coerce.number().int().min(1).max(20).default(4),
     /** Public base URL of the shop, used for links in emails. */
     PUBLIC_SITE_URL: optional,
     /** Shared secret for the job routes (`Authorization: Bearer <secret>`). Routes refuse all calls without it. */

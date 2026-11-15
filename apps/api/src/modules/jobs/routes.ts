@@ -11,6 +11,9 @@ import { HttpError } from '../../middleware/errorHandler.js';
 // Protected by a shared secret, not by user auth. The shop's other scheduled work (auto-cancel,
 // reminders) runs inside Postgres and needs no route.
 
+/** How long one send-emails call keeps starting sends. pg_cron calls it every 30 seconds. */
+const SEND_SECONDS = 12;
+
 function sameSecret(given: string, expected: string): boolean {
   // Hash first so both buffers have the same length and the comparison takes constant time.
   const a = createHash('sha256').update(given).digest();
@@ -47,9 +50,13 @@ export function jobsRouter(opts: { emailSender?: EmailSender } = {}) {
 
       const env = getEnv();
       const sender = opts.emailSender ?? createEmailSender();
+      // As many as can start in SEND_SECONDS at the provider's rate (claim_emails caps it at 100),
+      // so the call ends well inside pg_net's 20 s timeout and unsent rows are not leased for nothing.
+      const perSecond = env.EMAIL_MAX_PER_SECOND;
       const summary = await sendQueuedEmails(db, sender, {
         siteUrl: env.PUBLIC_SITE_URL ?? 'http://localhost:5173',
-        limit: 25,
+        limit: Math.min(100, perSecond * SEND_SECONDS),
+        perSecond,
       });
       res.json({ provider: sender.name, ...summary });
     } catch (e) {

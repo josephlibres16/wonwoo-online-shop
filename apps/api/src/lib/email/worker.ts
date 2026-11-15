@@ -95,18 +95,24 @@ async function loadData(
 
 const BANK_TEMPLATES = new Set(['order_placed', 'payment_balance_due', 'payment_reminder']);
 
-/** Claims up to `limit` due emails, sends them, and records the outcome of each. */
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Claims up to `limit` due emails, sends them, and records the outcome of each. With `perSecond`,
+ * the sends run in parallel but start no faster than that many a second (the provider's API rate
+ * limit; a refused send would use up one of the email's attempts). Without it they run one by one.
+ */
 export async function sendQueuedEmails(
   db: SupabaseClient,
   sender: EmailSender,
-  opts: { siteUrl: string; limit?: number },
+  opts: { siteUrl: string; limit?: number; perSecond?: number },
 ): Promise<SendSummary> {
   const { data: rows, error } = await db.rpc('claim_emails', { p_limit: opts.limit ?? 20 });
   if (error) throw new Error(`claim_emails failed: ${error.message}`);
   const claimed = (rows ?? []) as OutboxRow[];
   const summary: SendSummary = { claimed: claimed.length, sent: 0, retried: 0, failed: 0 };
 
-  for (const row of claimed) {
+  async function deliver(row: OutboxRow) {
     let ok = false;
     let message: string | null = null;
     try {
@@ -133,5 +139,20 @@ export async function sendQueuedEmails(
     else if (state === 'failed') summary.failed += 1;
     else summary.retried += 1;
   }
+
+  if (!opts.perSecond) {
+    for (const row of claimed) await deliver(row);
+    return summary;
+  }
+  const gap = 1000 / opts.perSecond;
+  const results = await Promise.allSettled(
+    claimed.map(async (row, i) => {
+      await sleep(i * gap);
+      await deliver(row);
+    }),
+  );
+  // Every send has finished (or failed) before a database error is passed on.
+  const failure = results.find((r) => r.status === 'rejected');
+  if (failure) throw (failure as PromiseRejectedResult).reason;
   return summary;
 }
