@@ -245,17 +245,39 @@ describe('security: receipt-check queue (X4)', () => {
 });
 
 describe('security: environment checks', () => {
-  it('refuses a short CRON_SECRET in production and defaults TRUST_PROXY by environment', async () => {
+  it('refuses a missing or short CRON_SECRET, log-only email and a non-https site URL in production; defaults TRUST_PROXY', async () => {
     const mod = await import('../src/config/env.js');
-    const parse = (extra: Record<string, string>) =>
+    const parse = (extra: Record<string, unknown>) =>
       mod.envSchema.safeParse({
         SUPABASE_URL: 'http://127.0.0.1:1',
         SUPABASE_ANON_KEY: 'a',
         SUPABASE_SERVICE_ROLE_KEY: 's',
         ...extra,
       });
-    assert.equal(parse({ NODE_ENV: 'production', CRON_SECRET: 'short' }).success, false);
-    const ok = parse({ NODE_ENV: 'production', CRON_SECRET: 'x'.repeat(32) });
+    const prod = {
+      NODE_ENV: 'production',
+      CRON_SECRET: 'x'.repeat(32),
+      EMAIL_PROVIDER: 'resend',
+      RESEND_API_KEY: 're_test',
+      EMAIL_FROM: 'Shop <shop@example.com>',
+      PUBLIC_SITE_URL: 'https://shop.example.com',
+    };
+    const failsOn = (extra: Record<string, unknown>) => {
+      const r = parse({ ...prod, ...extra });
+      assert.equal(r.success, false, JSON.stringify(extra));
+      return r.error!.issues.map((i) => i.path.join('.'));
+    };
+    assert.deepEqual(failsOn({ CRON_SECRET: 'short' }), ['CRON_SECRET']);
+    assert.deepEqual(failsOn({ CRON_SECRET: undefined }), ['CRON_SECRET']);
+    // Production never falls back to only logging emails, or to links pointing at localhost.
+    assert.deepEqual(failsOn({ EMAIL_PROVIDER: undefined }), ['EMAIL_PROVIDER']);
+    assert.deepEqual(failsOn({ EMAIL_PROVIDER: 'mailpit' }), ['EMAIL_PROVIDER']);
+    assert.deepEqual(failsOn({ RESEND_API_KEY: '' }), ['RESEND_API_KEY']);
+    assert.deepEqual(failsOn({ EMAIL_PROVIDER: 'brevo' }), ['BREVO_API_KEY']);
+    assert.deepEqual(failsOn({ EMAIL_FROM: undefined }), ['EMAIL_FROM']);
+    assert.deepEqual(failsOn({ PUBLIC_SITE_URL: undefined }), ['PUBLIC_SITE_URL']);
+    assert.deepEqual(failsOn({ PUBLIC_SITE_URL: 'http://localhost:5173' }), ['PUBLIC_SITE_URL']);
+    const ok = parse(prod);
     assert.ok(ok.success);
     assert.equal(ok.data.TRUST_PROXY, 1);
     const dev = parse({ CRON_SECRET: 'short' });
