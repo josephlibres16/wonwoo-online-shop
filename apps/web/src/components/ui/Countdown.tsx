@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { cn } from './cn';
 
+// Rounded up, so zero means the moment has really passed (the parent re-checks state then).
 function parts(ms: number) {
-  const total = Math.max(0, Math.floor(ms / 1000));
+  const total = Math.max(0, Math.ceil(ms / 1000));
   return {
     days: Math.floor(total / 86400),
     hours: Math.floor((total % 86400) / 3600),
@@ -14,15 +15,25 @@ function parts(ms: number) {
 
 const two = (n: number) => String(n).padStart(2, '0');
 
-/** Ticking time left until `until`. `clock` = dark HH:MM:SS tiles; `text` = "3d : 14h : 22m". */
+/**
+ * Ticking time left until `until`. `clock` = dark HH:MM:SS tiles; `text` = "3d : 14h : 22m".
+ * At zero it shows `ended` and calls `onEnd` once, so the parent can move on to the next state
+ * (a drop opening, a cut-off closing) without a reload. `suffix` (" left") shows only while running.
+ */
 export function Countdown({
   until,
   variant = 'text',
   className,
+  ended = 'Closed',
+  suffix,
+  onEnd,
 }: {
   until: Date;
   variant?: 'clock' | 'text';
   className?: string;
+  ended?: ReactNode;
+  suffix?: ReactNode;
+  onEnd?: () => void;
 }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -31,7 +42,21 @@ export function Countdown({
   }, []);
 
   const t = parts(until.getTime() - now);
-  if (t.over) return <span className={className}>Closed</span>;
+
+  const onEndRef = useRef(onEnd);
+  useEffect(() => {
+    onEndRef.current = onEnd;
+  }, [onEnd]);
+  const target = until.getTime();
+  const firedFor = useRef<number | null>(null);
+  useEffect(() => {
+    if (t.over && firedFor.current !== target) {
+      firedFor.current = target;
+      onEndRef.current?.();
+    }
+  }, [t.over, target]);
+
+  if (t.over) return <span className={className}>{ended}</span>;
 
   if (variant === 'clock') {
     const hours = t.days * 24 + t.hours;
@@ -43,12 +68,16 @@ export function Countdown({
             <span className="rounded-md bg-ink px-2 py-1 text-white tabular-nums">{v}</span>
           </span>
         ))}
+        {suffix}
       </span>
     );
   }
   return (
-    <span className={cn('font-extrabold tabular-nums', className)}>
-      {t.days}d : {t.hours}h : {t.minutes}m
+    <span className={className}>
+      <span className="font-extrabold tabular-nums">
+        {t.days}d : {t.hours}h : {t.minutes}m
+      </span>
+      {suffix}
     </span>
   );
 }

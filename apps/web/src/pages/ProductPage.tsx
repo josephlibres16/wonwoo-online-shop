@@ -16,6 +16,7 @@ import {
   type ProductBadgeKind,
 } from '../components/ui';
 import { useCart } from '../features/cart/context';
+import { liveProductState } from '../features/catalog/liveState';
 import { ApiError } from '../lib/api';
 import { getProduct } from '../lib/catalog';
 import { useAsync } from '../lib/useAsync';
@@ -100,13 +101,18 @@ function Gallery({ product }: { product: ProductDetail }) {
 }
 
 /** Pink pre-order box: countdown to the batch cut-off, or the scheduled opening time, or "closed". */
-function StatusBox({ product }: { product: ProductDetail }) {
+function StatusBox({ product, onEnd }: { product: ProductDetail; onEnd: () => void }) {
   if (product.state === 'scheduled' && product.opensAt) {
     return (
       <div className="rounded-card bg-ink p-4 text-white md:p-5">
         <p className="text-xs font-bold uppercase tracking-[0.2em] text-white/70">Opens in</p>
         <div className="mt-1 flex flex-wrap items-end justify-between gap-2">
-          <Countdown until={new Date(product.opensAt)} className="text-3xl" />
+          <Countdown
+            until={new Date(product.opensAt)}
+            ended="Now"
+            onEnd={onEnd}
+            className="text-3xl"
+          />
           <p className="text-sm">Opens {manila(product.opensAt, true)} (PH time)</p>
         </div>
       </div>
@@ -129,7 +135,7 @@ function StatusBox({ product }: { product: ProductDetail }) {
         Pre-order closes in
       </p>
       <div className="mt-1 flex flex-wrap items-end justify-between gap-x-4 gap-y-1">
-        <Countdown until={new Date(product.batch.cutoffAt)} className="text-3xl" />
+        <Countdown until={new Date(product.batch.cutoffAt)} onEnd={onEnd} className="text-3xl" />
         <div className="text-sm sm:text-right">
           <p>Cut-off: {manila(product.batch.cutoffAt, false)}</p>
           {product.batch.etaText && <p>Est. arrival in PH: {product.batch.etaText}</p>}
@@ -277,8 +283,12 @@ function Tabs({ product }: { product: ProductDetail }) {
   );
 }
 
-function ProductView({ product }: { product: ProductDetail }) {
+function ProductView({ product: served }: { product: ProductDetail }) {
   const toast = useToast();
+  // Re-checked when a countdown reaches zero, so a drop opens (and a cut-off closes) on time
+  // without a reload, even when the server's copy came from the cache before that moment.
+  const [now, setNow] = useState(() => Date.now());
+  const product = { ...served, state: liveProductState(served, now) };
   const firstAvailable =
     product.variants.find((v) => v.availability !== 'sold_out') ?? product.variants[0];
   const [variantId, setVariantId] = useState(firstAvailable?.id ?? '');
@@ -399,7 +409,7 @@ function ProductView({ product }: { product: ProductDetail }) {
             <span className="pb-1 text-sm text-muted">excl. shipping fee</span>
           </p>
 
-          <StatusBox product={product} />
+          <StatusBox product={product} onEnd={() => setNow(Date.now())} />
 
           {product.variants.length > 1 && (
             <VersionPicker

@@ -121,7 +121,11 @@ function Summary({ order }: { order: OrderDetail }) {
       {order.paymentDueAt && order.balanceCentavos > 0 && (
         <p className="mt-2 text-sm">
           Pay by <strong>{manilaDate(order.paymentDueAt, true)}</strong> (PH time) ·{' '}
-          <Countdown until={new Date(order.paymentDueAt)} /> left
+          <Countdown
+            until={new Date(order.paymentDueAt)}
+            suffix=" left"
+            ended={<strong className="text-bad">past due</strong>}
+          />
         </p>
       )}
       <p className="mt-3 text-sm text-muted">

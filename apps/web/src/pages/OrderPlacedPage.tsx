@@ -113,7 +113,11 @@ function OrderCard({ order, several }: { order: PlacedOrder; several: boolean })
         {order.paymentDueAt && order.status === 'awaiting_payment' && (
           <p className="mt-1 text-sm">
             Pay by <strong>{manilaDate(order.paymentDueAt, true)}</strong> (PH time) ·{' '}
-            <Countdown until={new Date(order.paymentDueAt)} /> left
+            <Countdown
+              until={new Date(order.paymentDueAt)}
+              suffix=" left"
+              ended={<strong className="text-bad">past due</strong>}
+            />
           </p>
         )}
         {several && (
