@@ -52,8 +52,23 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), 'VITE_');
   return {
     plugins: [react(), tailwindcss(), cspPlugin(env.VITE_SUPABASE_URL ?? 'http://127.0.0.1:54321')],
-    // No source maps in the production bundle.
-    build: { sourcemap: false },
+    build: {
+      // No source maps in the production bundle.
+      sourcemap: false,
+      rollupOptions: {
+        output: {
+          // Libraries in their own files: they change less often than the shop's code, so a
+          // returning visitor keeps them cached across deploys. (The admin area is split off by
+          // the router's lazy routes.)
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return undefined;
+            if (/[\\/]node_modules[\\/]@supabase[\\/]/.test(id)) return 'supabase';
+            if (/[\\/]node_modules[\\/]zod[\\/]/.test(id)) return 'zod';
+            return 'vendor';
+          },
+        },
+      },
+    },
     server: {
       port: 5173,
       // Same-origin in production (Vercel Services); mimic it in dev.

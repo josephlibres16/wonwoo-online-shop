@@ -1,21 +1,12 @@
 import { Navigate, createBrowserRouter, type RouteObject } from 'react-router-dom';
-import { AdminLayout } from '../components/admin/AdminLayout';
+import type * as AdminPagesModule from './adminPages';
 import { SiteLayout } from '../components/layout/SiteLayout';
-import { RequireAuth, RequireRole } from '../features/auth/guards';
+import { RequireAuth } from '../features/auth/guards';
 import { AccountLayout } from '../components/layout/AccountLayout';
 import { AccountComingSoon } from '../pages/account/AccountComingSoon';
 import { AddressesPage } from '../pages/account/AddressesPage';
 import { OrdersPage as AccountOrdersPage } from '../pages/account/OrdersPage';
 import { SettingsPage as AccountSettingsPage } from '../pages/account/SettingsPage';
-import { AuditLogPage } from '../pages/admin/AuditLogPage';
-import { AdminOrderDetailPage } from '../pages/admin/AdminOrderDetailPage';
-import { BatchesPage } from '../pages/admin/BatchesPage';
-import { OrdersPage } from '../pages/admin/OrdersPage';
-import { ComingSoonPage } from '../pages/admin/ComingSoonPage';
-import { PaymentsPage } from '../pages/admin/PaymentsPage';
-import { ProductEditorPage } from '../pages/admin/ProductEditorPage';
-import { ProductsPage } from '../pages/admin/ProductsPage';
-import { SettingsPage } from '../pages/admin/SettingsPage';
 import { CatalogPage, SearchPage } from '../pages/CatalogPage';
 import { AuthCallbackPage } from '../pages/AuthCallbackPage';
 import { CartPage } from '../pages/CartPage';
@@ -84,28 +75,27 @@ const shopRoutes: RouteObject[] = [
   { path: '*', element: <NotFoundPage /> },
 ];
 
-// Staff and owners only; the API checks the role again on every /admin request. Phase 9 replaces the
-// "coming soon" sections.
+// The admin area is a separate chunk (adminPages.tsx), fetched the first time /admin is opened, so
+// shoppers never download it. Staff and owners only; the API checks the role again on every request.
+const adminPages = () => import('./adminPages');
+type AdminPages = typeof AdminPagesModule;
+const adminPage = (name: keyof AdminPages) => async () => ({
+  Component: (await adminPages())[name],
+});
+
 const adminRoutes: RouteObject[] = [
   { index: true, element: <Navigate to="payments" replace /> },
-  { path: 'payments', element: <PaymentsPage /> },
-  {
-    path: 'audit-log',
-    element: (
-      <RequireRole role="owner">
-        <AuditLogPage />
-      </RequireRole>
-    ),
-  },
-  { path: 'dashboard', element: <ComingSoonPage title="Dashboard" /> },
-  { path: 'orders', element: <OrdersPage /> },
-  { path: 'orders/:id', element: <AdminOrderDetailPage /> },
-  { path: 'products', element: <ProductsPage /> },
-  { path: 'products/new', element: <ProductEditorPage /> },
-  { path: 'products/:id', element: <ProductEditorPage /> },
-  { path: 'batches', element: <BatchesPage /> },
-  { path: 'settings', element: <SettingsPage /> },
-  { path: '*', element: <ComingSoonPage title="Not found" /> },
+  { path: 'payments', lazy: adminPage('PaymentsPage') },
+  { path: 'audit-log', lazy: adminPage('AuditLogRoute') },
+  { path: 'dashboard', lazy: adminPage('DashboardRoute') },
+  { path: 'orders', lazy: adminPage('OrdersPage') },
+  { path: 'orders/:id', lazy: adminPage('AdminOrderDetailPage') },
+  { path: 'products', lazy: adminPage('ProductsPage') },
+  { path: 'products/new', lazy: adminPage('ProductEditorPage') },
+  { path: 'products/:id', lazy: adminPage('ProductEditorPage') },
+  { path: 'batches', lazy: adminPage('BatchesPage') },
+  { path: 'settings', lazy: adminPage('SettingsPage') },
+  { path: '*', lazy: adminPage('AdminNotFound') },
 ];
 
 export const router = createBrowserRouter([
@@ -113,11 +103,17 @@ export const router = createBrowserRouter([
   // The admin area has its own dark sidebar layout, outside the customer shell.
   {
     path: '/admin',
-    element: (
-      <RequireRole role="staff">
-        <AdminLayout />
-      </RequireRole>
-    ),
+    lazy: adminPage('AdminShell'),
+    // Shown only while the admin chunk loads on a first visit straight to an /admin address.
+    hydrateFallbackElement: <AdminLoading />,
     children: adminRoutes,
   },
 ]);
+
+function AdminLoading() {
+  return (
+    <p role="status" className="p-6 text-sm text-muted">
+      Loading the admin area…
+    </p>
+  );
+}
